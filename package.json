@@ -1,0 +1,6 @@
+{
+  "name": "party-score",
+  "description": "派對計分：主控台＋顯示螢幕＋玩家手機，資料放 Supabase 即時同步；第一個小遊戲是選擇題問答",
+  "type": "module",
+  "private": true
+}

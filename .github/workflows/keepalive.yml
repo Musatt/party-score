@@ -1,0 +1,57 @@
+#  讓 Supabase 不要睡著
+#  ------------------------------------------------------------
+#  Supabase 免費方案會把「活動量太低」的專案暫停（大約閒置一週）。
+#  暫停不會刪資料，但整個網站會連不上，要到後台按 Restore 等好幾分鐘。
+#  派對可能一個月才辦一次，所以一定會被暫停，這個排程就是來防這件事的。
+#
+#  官方說法是「過去一週內每天有幾個請求打到資料庫」就足以避免暫停，
+#  所以這裡一天戳兩次、每次讀三張表。頻率不要調低：
+#  「今天有動」曾經設成一週兩次，結果還是被暫停（2026-11-19）。
+#
+#  ⚠️ 這不是保證，Supabase 自己也說活動量可能仍然不夠。
+#  它會在暫停前約一週寄警告信給帳號擁有者，看到就去開一下後台。
+#  另外 GitHub 規定公開倉庫 60 天沒有任何更動，排程會被自動停用，
+#  GitHub 會寄信，到 Actions 頁面按「Enable workflow」就恢復。
+
+name: 讓 Supabase 不要睡著
+
+on:
+  schedule:
+    # UTC 03:00 與 15:00＝台灣時間上午 11 點與晚上 11 點
+    - cron: '0 3,15 * * *'
+  workflow_dispatch:          # 也可以手動在 Actions 頁面按一下就跑
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 讀一下資料庫
+        run: |
+          # 這是公開金鑰，本來就寫在 public/js/config.js 裡，不是密碼。
+          # 這三張表本來就開放大家讀（電視和手機要讀），讀到空的也算有連到資料庫。
+          KEY="sb_publishable_q5wKCtSM8UcKaowpFR0DiQ_4sp3VYuD"
+          BASE="https://ebpypvjzqrmuwedvoasm.supabase.co/rest/v1"
+
+          fail=0
+          for t in sessions question_types segments; do
+            code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 30 \
+                     "$BASE/$t?select=id&limit=1" \
+                     -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+            if [ "$code" = "200" ]; then
+              echo "OK   $t"
+            else
+              echo "FAIL $t  HTTP $code  $(head -c 200 /tmp/body)"
+              fail=1
+            fi
+          done
+
+          if [ "$fail" = "1" ]; then
+            echo "::error::資料庫沒有正常回應，多半是被暫停了——"\
+"到 https://supabase.com/dashboard/project/ebpypvjzqrmuwedvoasm 按 Restore project。"
+            exit 1
+          fi
+          echo "三張表都正常。"

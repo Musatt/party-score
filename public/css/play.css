@@ -1,0 +1,68 @@
+/* ============================================================
+   玩家手機
+   ============================================================
+   一次只做一件事：要作答時整個畫面就是四顆大按鈕。
+   ============================================================ */
+
+body { min-height: 100dvh; display: flex; flex-direction: column; }
+.p-top { display: flex; align-items: center; gap: 10px; padding: 10px 14px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--bg-2); border-bottom: 3px solid var(--ink); min-height: 56px; }
+.spacer { flex: 1; }
+.me { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 900; }
+.me button { padding: 4px 10px; font-size: 14px; box-shadow: 0 2px 0 var(--ink); }
+.p-main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 14px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+
+.center { flex: 1; display: grid; place-items: center; text-align: center; }
+.stack { display: grid; gap: 14px; width: 100%; max-width: 420px; }
+.title { font-size: 26px; font-weight: 900; }
+.sub { color: var(--on-dark-2); font-weight: 700; line-height: 1.6; }
+.code-in { font-size: 40px; text-align: center; letter-spacing: 14px; text-transform: uppercase; font-weight: 900; }
+
+.pick-list { display: grid; gap: 10px; }
+.pick-list button { font-size: 22px; padding: 14px; display: flex; align-items: center; gap: 12px; }
+.pick-list .sw { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--ink); flex: none; }
+
+/* 我的分數 */
+.mine { padding: 16px; display: grid; grid-template-columns: 1fr auto; align-items: center; border-left: 16px solid var(--c); }
+.mine .lbl { color: var(--muted); font-weight: 800; }
+.mine .score { font-size: 64px; font-weight: 900; line-height: 1; }
+.mine .rank { text-align: right; }
+.mine .rank b { display: block; font-size: 44px; font-weight: 900; line-height: 1; }
+
+.mini-board { display: grid; gap: 6px; }
+.mini-board div { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel); border: 2px solid var(--line); border-left: 10px solid var(--c); border-radius: 8px; font-weight: 800; font-size: 18px; }
+.mini-board div.self { background: var(--card); color: var(--text); border-color: var(--ink); border-left-color: var(--c); }
+.mini-board .r { color: var(--on-dark-2); text-align: center; }
+.mini-board .self .r { color: var(--muted); }
+
+/* 作答 */
+.q-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 900; }
+.q-head .t { margin-left: auto; font-size: 34px; min-width: 2em; text-align: right; }
+.q-head .t.low { color: var(--bad); }
+.q-head .tag { padding: 1px 8px; border: 2px solid var(--ink); border-radius: 6px; background: var(--card-2); color: var(--ink); font-size: 14px; }
+.q-head .dbl { background: var(--accent-2); color: #fff; }
+.q-text { font-size: 20px; font-weight: 800; line-height: 1.45; }
+.q-img { max-width: 100%; max-height: 28vh; border: 3px solid var(--ink); border-radius: 8px; background: #fff; align-self: center; }
+.q-img.small { max-height: 18vh; }  /* 選項也是圖時，把空間讓給選項 */
+.answers { flex: 1; display: grid; gap: 12px; grid-auto-rows: 1fr; min-height: 50vh; }
+.answers.imgs { grid-template-columns: 1fr 1fr; }
+.ans { display: flex; align-items: center; gap: 14px; font-size: 24px; text-align: left; padding: 12px 16px; min-height: 76px; }
+.ans .opt-l { font-size: 26px; }
+/* 圖片選項：2×2，整顆按鈕就是圖，字母壓左上角 */
+.ans.pic { position: relative; overflow: hidden; display: block; padding: 0; min-height: 0; background: #fff; }
+.ans.pic .cap { font-size: 18px; }
+.ans.pic .cap.mid { font-size: 22px; }
+.ans.pic.chosen { outline: 6px solid var(--accent); outline-offset: 2px; }
+.ans.pic.chosen::after { content: '✔'; position: absolute; top: 6px; right: 8px; z-index: 1; font-size: 26px; font-weight: 900; color: var(--ink); background: var(--accent); border: 3px solid var(--ink); border-radius: 50%; width: 1.4em; height: 1.4em; display: grid; place-items: center; }
+.ans.pic.right { outline: 6px solid var(--good); outline-offset: 2px; }
+.ans.pic.right.chosen::after { background: var(--good); }
+.ans:disabled { opacity: 1; cursor: default; }
+.ans.chosen { background: var(--accent); outline: 4px solid var(--ink); }
+.ans.right { background: #c9f7dc; outline: 5px solid var(--good); }
+.ans.wrong { opacity: .4; }
+.answers.locked .ans:not(.chosen):not(.right) { opacity: .45; }
+
+.result { padding: 18px; text-align: center; font-size: 30px; font-weight: 900; }
+.result.ok { background: var(--good); }
+.result.no { background: #ffd6dc; }
+.result small { display: block; font-size: 16px; color: var(--text); opacity: .7; margin-top: 4px; }
+.wait { text-align: center; color: var(--on-dark-2); font-weight: 800; font-size: 18px; }

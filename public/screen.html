@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#15123a">
+<title>派對計分・螢幕</title>
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="css/common.css">
+<link rel="stylesheet" href="css/screen.css">
+</head>
+<body>
+<div id="stage" class="stage">
+  <header class="s-top">
+    <span id="sTitle" class="s-title"></span>
+    <span id="sSeg" class="s-seg"></span>
+    <span class="spacer"></span>
+    <span id="sJoin" class="s-join"></span>
+  </header>
+  <main id="sMain" class="s-main"></main>
+</div>
+
+<!-- 點一下開始：瀏覽器規定要先點過畫面才能出聲音 -->
+<div id="tapStart" class="tap-start">
+  <div class="card tap-card">
+    <img src="img/icon.svg" alt="" width="90" height="90">
+    <div id="tapMsg">點一下開始</div>
+    <div class="note">（開啟音效、全螢幕）</div>
+  </div>
+</div>
+
+<div class="s-tools">
+  <a id="backBtn" href="index.html" hidden><button class="btn-dark">← 主控台</button></a>
+  <button id="muteBtn" class="btn-dark">🔊</button>
+  <span id="net" class="net"></span>
+</div>
+
+<script src="js/vendor/supabase.js"></script>
+<script src="js/vendor/qrcode.js"></script>
+<script type="module" src="js/screen.js"></script>
+</body>
+</html>

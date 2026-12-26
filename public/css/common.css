@@ -1,0 +1,168 @@
+/* ============================================================
+   共用樣式：主控台、螢幕、手機三個畫面都會載入
+   ============================================================
+   走工作區的「同樂遊戲」風格（docs/美術風格指南.md 第一節）：
+   粗黑邊框＋往下偏移、沒有模糊的硬陰影，不用漸層。
+   這一款的主題是「綜藝節目計分板」：深夜靛藍底＋鮮豔撞色。
+
+   想換整體配色 → 只改下面 :root 這一區。
+   每位玩家／隊伍的顏色在 js/ui.js 的 PALETTE。
+   ============================================================ */
+
+:root {
+  --bg:       #15123a;   /* 底：深夜靛藍 */
+  --bg-2:     #0e0c29;
+  --panel:    #221d55;   /* 深色底上的區塊 */
+  --panel-2:  #2c2669;
+  --line:     #3d3688;
+
+  --card:     #fff8ec;   /* 卡片：暖白 */
+  --card-2:   #ffe9c2;
+  --ink:      #0b0920;   /* 所有邊框和硬陰影 */
+  --text:     #1d1630;   /* 卡片上的字 */
+  --muted:    #7b7090;
+  --on-dark:  #f4efff;   /* 深色底上的字 */
+  --on-dark-2:#a9a2d6;
+
+  --accent:   #ffd23f;   /* 主色：計分板金 */
+  --accent-2: #ff4d6d;   /* 次色：綜藝桃紅 */
+  --good:     #2ed47a;
+  --bad:      #ff4d4d;
+  --info:     #3dd6ff;
+  --test:     #ffb020;   /* 測試模式的條紋 */
+
+  --radius: 10px;
+  --font: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+}
+
+[hidden] { display: none !important; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--on-dark);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+.num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: 3px solid var(--ink);
+  border-radius: 8px;
+  font-weight: 800;
+  font-size: 16px;
+  padding: 10px 16px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 4px 0 var(--ink);
+  transition: transform .06s ease, box-shadow .06s ease, filter .15s ease;
+  touch-action: manipulation;
+  user-select: none;
+}
+button:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+button:disabled { opacity: .35; cursor: not-allowed; }
+@media (hover: hover) { button:hover:not(:disabled) { filter: brightness(1.06); } }
+
+.btn-primary { background: var(--accent); color: var(--text); }
+.btn-hot     { background: var(--accent-2); color: #fff; }
+.btn-good    { background: var(--good); color: var(--text); }
+.btn-danger  { background: var(--bad); color: #fff; }
+.btn-dark    { background: var(--panel-2); color: var(--on-dark); }
+.btn-flat    { background: transparent; color: var(--on-dark-2); border-color: transparent; box-shadow: none; }
+.big   { padding: 16px 26px; font-size: 22px; }
+.wide  { width: 100%; }
+
+input, select, textarea {
+  font-family: inherit; font-size: 18px; font-weight: 700;
+  padding: 10px 12px;
+  border: 3px solid var(--ink); border-radius: 8px;
+  background: #fff; color: var(--text);
+  width: 100%;
+}
+input:focus, select:focus, textarea:focus { outline: 3px solid var(--accent); outline-offset: 1px; }
+
+.card {
+  background: var(--card); color: var(--text);
+  border: 3px solid var(--ink); border-radius: var(--radius);
+  box-shadow: 0 5px 0 var(--ink);
+}
+
+/* 參賽者顏色小圓點 */
+.dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink); vertical-align: -1px; }
+
+/* 選項字母方塊：A 紅、B 藍、C 黃、D 綠 */
+.opt-l { display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; border: 3px solid var(--ink); border-radius: 6px; font-weight: 900; color: var(--ink); flex: none; }
+.opt-0 { background: #ff5a5a; } .opt-1 { background: #4a90ff; } .opt-2 { background: #ffd23f; } .opt-3 { background: #2ed47a; }
+
+/* 圖片選項：整格都是圖（不裁切，留白補白色），字母壓在左上角，文字說明壓在底部。
+   外框（.qz-opt／.ans）各頁自己加 position: relative; overflow: hidden; padding: 0 */
+.pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.pic > .opt-l { position: absolute; top: .3em; left: .3em; z-index: 1; box-shadow: 0 3px 0 var(--ink); }
+.pic > .cap { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: .2em .5em; background: rgba(11, 9, 32, .8); color: #fff; text-align: center; font-size: .7em; line-height: 1.3; overflow-wrap: anywhere; }
+.pic > .cap.mid { top: 0; display: grid; place-items: center; background: none; color: var(--ink); font-size: 1em; }
+
+/* ---------- 彈出面板 ---------- */
+.modal-back {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(8, 6, 25, .72);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  animation: fade .15s ease;
+}
+.modal {
+  width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto;
+  background: var(--card); color: var(--text);
+  border: 3px solid var(--ink); border-radius: 12px;
+  box-shadow: 0 6px 0 var(--ink);
+  padding: 18px 18px 20px;
+  animation: drop .18s ease;
+}
+.modal.wide-m { width: min(820px, 100%); }
+.modal h3 { font-size: 22px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+.modal h3 .x { margin-left: auto; padding: 4px 10px; font-size: 18px; box-shadow: 0 3px 0 var(--ink); }
+.modal .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+.modal .row > label { font-weight: 800; min-width: 4.5em; }
+.modal .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+.modal .note { color: var(--muted); font-size: 14px; line-height: 1.6; }
+.modal hr { border: none; border-top: 2px dashed #d9cdb5; margin: 14px 0; }
+
+@keyframes fade { from { opacity: 0; } }
+@keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
+
+/* 選一個的按鈕組 */
+.seg { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.seg button { padding: 8px 12px; font-size: 15px; box-shadow: 0 3px 0 var(--ink); }
+.seg button.on { background: var(--accent); }
+
+/* ---------- 底部提示 ---------- */
+.toast {
+  position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%);
+  z-index: 200;
+  background: var(--ink); color: var(--on-dark);
+  border: 3px solid var(--accent); border-radius: 10px;
+  padding: 10px 16px; font-weight: 800; font-size: 16px;
+  display: flex; align-items: center; gap: 12px;
+  max-width: calc(100% - 24px);
+  animation: fade .15s ease;
+}
+.toast button { padding: 4px 10px; font-size: 14px; box-shadow: 0 2px 0 #000; }
+.toast.err { border-color: var(--bad); }
+
+/* 測試模式的條紋旗 */
+.test-flag {
+  display: inline-block; padding: 2px 10px; border: 3px solid var(--ink); border-radius: 6px;
+  font-weight: 900; color: var(--ink);
+  background: repeating-linear-gradient(-45deg, var(--test) 0 10px, #ffd36b 10px 20px);
+}
+
+/* 連線狀態燈 */
+.net { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); border: 2px solid var(--ink); flex: none; }
+.net.ok { background: var(--good); }
+.net.bad { background: var(--bad); }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
