@@ -41,6 +41,7 @@ const S = {
   tab: ['score', 'sessions'].includes(localStorage.getItem(LS_TAB)) ? localStorage.getItem(LS_TAB) : 'score',
   testMode: localStorage.getItem(LS_TEST) === '1',
   pending: new Set(),
+  overview: localStorage.getItem('ps.overview') === '1', // 計分頁看「總覽」（只影響這台，不動電視）
   cellPad: null, // 開著的格子鍵盤 { pid, n, draw }
 };
 
@@ -189,6 +190,7 @@ function bindScoreTab() {
     else if (a === 'person') openPerson(t.dataset.pid);
     else if (a === 'add-person') openAddPerson();
     else if (a === 'seg') selectSegment(t.dataset.id);
+    else if (a === 'overview') setOverview(true);
     else if (a === 'add-seg') openAddSegment();
     else if (a === 'seg-menu') openSegMenu(sg);
     else if (a === 'round') openRoundMenu(sg, Number(t.dataset.n));
@@ -221,12 +223,13 @@ function renderScore() {
 
   const chips = segments.map((g) => {
     const game = gameOf(g.kind);
-    return `<button class="seg-chip ${g.id === sg?.id ? 'on' : ''} ${g.status === 'done' ? 'done' : ''}" data-act="seg" data-id="${g.id}">
+    return `<button class="seg-chip ${!S.overview && g.id === sg?.id ? 'on' : ''} ${g.status === 'done' ? 'done' : ''}" data-act="seg" data-id="${g.id}">
       ${game ? game.icon + ' ' : ''}${esc(g.name)}${g.status === 'done' ? ' <span class="k">✓</span>' : ''}</button>`;
   }).join('');
 
   let body = `<div class="empty" style="padding:30px">這一場還沒有段落<button class="btn-primary" data-act="add-seg">＋ 新增段落</button></div>`;
-  if (sg) {
+  if (S.overview && segments.length) body = overviewTable(team);
+  else if (sg) {
     const game = gameOf(sg.kind);
     const segSt = S.st.segs.find((x) => x.seg.id === sg.id);
     const N = segRounds(sg);
@@ -272,7 +275,7 @@ function renderScore() {
   el.innerHTML = `
     ${ended ? `<div class="banner">🏁 這一場已經結束<span class="spacer"></span><button class="btn-primary" data-act="resume">繼續這一場</button></div>` : ''}
     ${participants.length ? totals : ''}
-    <div class="seg-bar">${chips}${ended ? '' : '<button class="seg-chip add" data-act="add-seg">＋ 段落</button>'}</div>
+    <div class="seg-bar">${segments.length ? `<button class="seg-chip sum ${S.overview ? 'on' : ''}" data-act="overview">Σ 總覽</button>` : ''}${chips}${ended ? '' : '<button class="seg-chip add" data-act="add-seg">＋ 段落</button>'}</div>
     ${body}
     <div class="page-actions">
       <button class="btn-dark" data-act="log">📜 加減分紀錄</button>
@@ -552,7 +555,39 @@ function openPerson(pid) {
 
 // ---------- 段落 ----------
 
+function setOverview(on) {
+  S.overview = on;
+  localStorage.setItem('ps.overview', on ? '1' : '0');
+  renderScore();
+}
+
+/** 總覽：一列一個人、一欄一個段落，格子是那段算進總分的分數 */
+function overviewTable(team) {
+  const { st } = S;
+  const head = st.segs.map((x) => {
+    const g = x.seg;
+    const game = gameOf(g.kind);
+    return `<th class="rc" data-act="seg" data-id="${g.id}" title="打開這段">${game ? game.icon + ' ' : ''}${esc(g.name)}
+      <small class="sub">${g.scoring === 'rank' ? (x.pending ? '名次・未結算' : '名次換算') : '直接加總'}</small></th>`;
+  }).join('');
+  const rows = st.rows.map((r) => {
+    const cells = st.segs.map((x) => {
+      const c = x.by.get(r.p.id);
+      if (!c) return '<td class="cell num">·</td>';
+      const champ = c.rank === 1 && x.rows.some((y) => y.raw);
+      if (x.seg.scoring !== 'rank') return `<td class="cell num ${champ ? 'champ' : ''} ${c.raw < 0 ? 'neg' : ''}" data-act="seg" data-id="${x.seg.id}">${c.raw}</td>`;
+      // 名次換算的段落：大字是算進總分的分數，小字是這段實際拿幾分和名次
+      return `<td class="cell num ${champ ? 'champ' : ''}" data-act="seg" data-id="${x.seg.id}">${x.pending ? '<span class="z">—</span>' : c.award}<small class="sub">${c.raw} 分・第${c.rank}</small></td>`;
+    }).join('');
+    return `<tr><td class="pn" data-act="person" data-pid="${r.p.id}"><span class="rk num">${r.rank}</span><span class="dot" style="background:${r.p.color}"></span>${esc(r.p.name)}</td>${cells}<td class="tot num">${r.total}</td></tr>`;
+  }).join('');
+  return `<div class="seg-head"><span class="seg-title static">Σ 總覽</span><span class="pill dark">每段算進總分幾分</span></div>
+    <div class="matrix-wrap"><table class="matrix edit overview"><tr><th>${team ? '隊伍' : '玩家'}</th>${head}<th>總分</th></tr>${rows}</table></div>
+    <p class="hint">黃底＝那段第一名・名次換算的段落：大字是換算後的分數，小字是那段實際拿幾分和名次・點一欄打開那段</p>`;
+}
+
 async function selectSegment(id) {
+  if (S.overview) { S.overview = false; localStorage.setItem('ps.overview', '0'); renderScore(); }
   if (!S.bundle || S.bundle.session.current_segment_id === id) return;
   S.bundle.session.current_segment_id = id;
   renderScore();

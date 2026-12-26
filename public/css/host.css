@@ -266,3 +266,12 @@ table.matrix.edit td.pn { min-width: 110px; }
   .topbar { gap: 6px; }
   .sess-chip .code { letter-spacing: 1px; padding: 0 5px; }
 }
+
+/* ---------- 計分頁：Σ 總覽 ---------- */
+.seg-chip.sum { font-weight: 900; }
+.seg-title.static { cursor: default; }
+table.matrix.overview th.rc { min-width: 92px; line-height: 1.2; }
+table.matrix.overview .sub { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin-top: 2px; }
+table.matrix.overview th.rc .sub { color: inherit; opacity: .75; }
+table.matrix.overview td.cell.champ { background: #ffe9a6; }
+table.matrix.overview td.pn .rk { display: inline-block; min-width: 1.4em; color: var(--muted); font-size: 14px; }
