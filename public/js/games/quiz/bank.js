@@ -125,8 +125,10 @@ function openQuestion(id) {
     <p class="qz-prompt" style="font-size:20px">${esc(q.prompt)}</p>
     ${q.image_url ? `<img class="qz-img" src="${esc(q.image_url)}" alt="">` : ''}
     <div class="qz-opts ${q.options.some((o) => o.img) ? 'imgs' : ''}" data-opts>${optCards(q.options, () => '')}</div>
-    <div class="row"><span class="ans-mask"><b>答案</b><span class="blk" data-blk>？？？</span><button data-show>顯示答案</button></span></div>
-    ${q.note ? `<p class="note">備註：${esc(q.note)}</p>` : ''}
+    <p class="note">點圖片可以看原圖、檢查畫質（不會顯示答案）</p>
+    <div class="ans-box" data-ansbox>
+      <button class="btn-dark big" data-show>🙈 答案藏起來了・點這裡顯示答案${q.note ? '和備註' : ''}</button>
+    </div>
     <hr>
     <p class="note">${uses.length ? '出過：' + uses.map((u) => `${esc(u.session_name || '（已刪除的場）')} ${fmtDate(u.used_at)}`).join('、') : '還沒出過'}</p>
     <div data-delbox hidden>
@@ -138,14 +140,25 @@ function openQuestion(id) {
       <button data-arch>${q.status === 'active' ? '封存' : '取消封存'}</button><span style="flex:1"></span>
       <button class="btn-primary" data-edit>編輯</button>
     </div>`, { wide: true });
-  m.el.querySelector('[data-show]').onclick = async (e) => {
+  m.el.querySelector('[data-show]').onclick = async () => {
     try {
       const a = await fetchAnswer(id);
-      m.el.querySelector('[data-blk]').outerHTML = `<span class="opt-l opt-${a}">${LETTERS[a]}</span>`;
+      m.el.querySelector('[data-ansbox]').innerHTML = `<div class="ans-shown"><b>答案</b><span class="opt-l opt-${a}">${LETTERS[a]}</span>
+        ${q.options[a]?.t ? `<span>${esc(q.options[a].t)}</span>` : ''}<span style="flex:1"></span><button data-hide>再藏起來</button></div>
+        ${q.note ? `<p class="note">備註：${esc(q.note)}</p>` : ''}`;
       m.el.querySelector(`[data-o="${a}"]`)?.classList.add('right');
-      e.target.remove();
+      m.el.querySelector('[data-hide]').onclick = () => { m.close(); openQuestion(id); };
     } catch (err) { toast(errText(err), { err: true }); }
   };
+  // 點圖片 → 全螢幕看原圖
+  const pics = [];
+  if (q.image_url) pics.push({ url: q.image_url, label: '題目圖' });
+  q.options.forEach((o, i) => { if (o.img) pics.push({ url: o.img, label: `選項 ${LETTERS[i]}` }); });
+  m.el.querySelector('.qz-img')?.addEventListener('click', () => openViewer(pics, 0));
+  m.el.querySelectorAll('[data-o]').forEach((el) => {
+    const o = q.options[el.dataset.o];
+    if (o?.img) el.addEventListener('click', () => openViewer(pics, pics.findIndex((p) => p.url === o.img)));
+  });
   m.el.querySelector('[data-arch]').onclick = async () => {
     try { must(await sb.from('questions').update({ status: q.status === 'active' ? 'archived' : 'active' }).eq('id', id)); m.close(); render(); }
     catch (e) { toast(errText(e), { err: true }); }
@@ -157,6 +170,48 @@ function openQuestion(id) {
     try { must(await sb.from('questions').delete().eq('id', id)); cleanImages(imagesOf(q), id); m.close(); toast('已刪除'); render(); }
     catch (e) { toast(errText(e), { err: true }); }
   };
+}
+
+/** 全螢幕看原圖：實際像素、檔案大小，左右切換同一題的其他圖。只看圖，不標答案 */
+function openViewer(pics, start) {
+  if (!pics.length) return;
+  let i = Math.max(0, start);
+  const box = document.createElement('div');
+  box.className = 'viewer';
+  box.innerHTML = `<img data-img alt=""><div class="viewer-bar"><button data-prev>‹</button><span data-info></span><span class="viewer-tip">點圖片切換實際大小</span><button data-next>›</button><button data-close>✕</button></div>`;
+  document.body.appendChild(box);
+  const img = box.querySelector('[data-img]');
+  const info = box.querySelector('[data-info]');
+  const show = async () => {
+    const p = pics[i];
+    box.classList.remove('actual');
+    img.src = p.url;
+    info.textContent = `${p.label}・讀取中…`;
+    box.querySelector('[data-prev]').hidden = box.querySelector('[data-next]').hidden = pics.length < 2;
+    await img.decode().catch(() => {});
+    let size = '';
+    try {
+      const r = await fetch(p.url, { method: 'HEAD' });
+      const n = Number(r.headers.get('content-length'));
+      if (n) size = n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`;
+    } catch { /* 外部網址可能不給問 */ }
+    if (pics[i] === p) info.textContent = [p.label, img.naturalWidth ? `${img.naturalWidth}×${img.naturalHeight} 像素` : '讀不到這張圖', size].filter(Boolean).join('・');
+  };
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); };
+  const step = (d) => { i = (i + d + pics.length) % pics.length; show(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key === 'ArrowRight') step(1);
+  };
+  document.addEventListener('keydown', onKey, true);
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('[data-prev]')) step(-1);
+    else if (e.target.closest('[data-next]')) step(1);
+    else if (e.target.closest('[data-close]') || e.target === box) close();
+    else if (e.target === img) box.classList.toggle('actual'); // 點圖：縮到螢幕大小 ⇄ 實際大小（可以捲動看細節）
+  });
+  show();
 }
 
 async function backupBank() {
@@ -211,10 +266,10 @@ function openEditor(q) {
       <textarea data-prompt rows="3" placeholder="題目">${esc(q?.prompt || '')}</textarea>
       <div data-qslot></div>
     </div>
-    <div class="row" style="justify-content:space-between"><b>選項</b>${isNew ? '<span class="note">按字母選正確答案</span>' : '<button data-reveal>顯示答案才能改</button>'}</div>
+    <div class="row" style="justify-content:space-between"><b>選項</b>${isNew ? '<span class="note">按字母選正確答案</span>' : '<button data-reveal>顯示答案和備註（才能改）</button>'}</div>
     <div data-opts></div>
     <div class="row"><button data-addopt>＋ 選項</button><span class="note">圖片：點方框選檔，或複製圖片後按 Ctrl+V</span></div>
-    <div class="row"><input data-note placeholder="備註（主持人看的，可以不填）" value="${esc(q?.note || '')}"></div>
+    <div class="row" data-noterow ${revealed ? '' : 'hidden'}><input data-note placeholder="備註（主持人看的，可以不填）" value="${esc(q?.note || '')}"></div>
     <input type="file" accept="image/*" data-file hidden>
     <div class="actions"><button data-close>取消</button><button class="btn-primary" data-ok>儲存</button></div>`,
   {
@@ -310,7 +365,7 @@ function openEditor(q) {
     if (rm) { sync(); const i = Number(rm.dataset.rm); opts.splice(i, 1); if (answer === i) answer = null; else if (answer > i) answer--; drawOpts(); }
     if (e.target.closest('[data-addopt]')) { sync(); if (opts.length < 4) opts.push({ t: '' }); drawOpts(); }
     if (e.target.closest('[data-reveal]')) {
-      try { sync(); answer = await fetchAnswer(q.id); revealed = true; e.target.remove(); drawOpts(); }
+      try { sync(); answer = await fetchAnswer(q.id); revealed = true; e.target.remove(); m.el.querySelector('[data-noterow]').hidden = false; drawOpts(); }
       catch (err) { toast(errText(err), { err: true }); }
     }
   });
@@ -326,8 +381,8 @@ function openEditor(q) {
     const row = {
       type_id: m.el.querySelector('[data-type]').value, prompt, points, options: clean,
       image_url: qImg || null,
-      note: m.el.querySelector('[data-note]').value.trim() || null,
     };
+    if (revealed) row.note = m.el.querySelector('[data-note]').value.trim() || null; // 沒顯示答案就不動備註
     try {
       let id = q?.id;
       if (isNew) id = must(await sb.from('questions').insert({ ...row, answer, is_test: B.test }).select('id').single()).id;

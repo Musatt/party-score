@@ -293,3 +293,18 @@ table.matrix.overview td.pn .rk { display: inline-block; min-width: 1.4em; color
   .q-edit-main { grid-template-columns: 1fr; }
   .img-slot .thumb { width: 64px; height: 52px; }
 }
+
+/* ---------- 題庫：答案遮罩、看原圖 ---------- */
+.ans-box { margin: 12px 0 4px; }
+.ans-box [data-show] { width: 100%; }
+.ans-shown { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #c9f7dc; border: 3px solid var(--good); border-radius: 8px; font-weight: 800; }
+.modal .qz-img, .modal .qz-opt.pic img { cursor: zoom-in; }
+.viewer { position: fixed; inset: 0; z-index: 200; background: rgba(8, 6, 24, .94); display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 12px; }
+.viewer img { max-width: 100%; max-height: calc(100vh - 90px); object-fit: contain; background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 20px 20px; }
+.viewer-bar { display: flex; align-items: center; gap: 12px; color: #fff; font-weight: 800; padding: 8px; }
+.viewer-bar button { min-width: 48px; font-size: 22px; padding: 4px 12px; }
+.viewer img { cursor: zoom-in; }
+.viewer.actual { display: block; overflow: auto; }
+.viewer.actual img { max-width: none; max-height: none; cursor: zoom-out; display: block; margin: 0 auto; }
+.viewer.actual .viewer-bar { position: fixed; left: 0; right: 0; bottom: 0; justify-content: center; background: rgba(8, 6, 24, .9); }
+.viewer-tip { font-size: 12px; opacity: .6; font-weight: 700; }
