@@ -7,6 +7,7 @@
 //
 //  翻閱時答案一律遮住，要按「顯示答案」才看得到。
 //  刪除題目要先下載題庫備份才解鎖（雲端沒有版本紀錄）。
+//  圖片可以直接上傳（images.js），換掉或刪掉的圖會一起從空間清掉。
 // ============================================================
 
 import * as db from '../../db.js';
@@ -14,6 +15,7 @@ import { must } from '../../db.js';
 import { requireHost } from '../../gate.js';
 import { $, esc, fmtDate, modal, toast, errText, download, LETTERS } from '../../ui.js';
 import { optCards } from './shared.js';
+import { uploadImage, removeImages, imagesOf, fileFromPaste } from './images.js';
 
 const sb = db.init(true);
 
@@ -152,7 +154,7 @@ function openQuestion(id) {
   m.el.querySelector('[data-del]').onclick = () => { m.el.querySelector('[data-delbox]').hidden = false; m.el.querySelector('[data-del]').hidden = true; };
   m.el.querySelector('[data-backup]').onclick = async () => { if (await backupBank()) m.el.querySelector('[data-del2]').disabled = false; };
   m.el.querySelector('[data-del2]').onclick = async () => {
-    try { must(await sb.from('questions').delete().eq('id', id)); m.close(); toast('已刪除'); render(); }
+    try { must(await sb.from('questions').delete().eq('id', id)); cleanImages(imagesOf(q), id); m.close(); toast('已刪除'); render(); }
     catch (e) { toast(errText(e), { err: true }); }
   };
 }
@@ -170,7 +172,23 @@ async function backupBank() {
   } catch (e) { toast(errText(e), { err: true }); return false; }
 }
 
-/** 新增／編輯題目。編輯時答案先遮住，按「顯示答案」才看得到 */
+/** 別的題目還在用的圖片網址（同一張圖可能被複製到兩題，刪之前要確認） */
+async function imagesInUse(exceptId) {
+  const qs = must(await sb.from('questions').select('id, image_url, options'));
+  return new Set(qs.filter((x) => x.id !== exceptId).flatMap(imagesOf));
+}
+async function cleanImages(urls, exceptId) {
+  if (!urls.length) return;
+  try {
+    const used = await imagesInUse(exceptId);
+    await removeImages(sb, urls.filter((u) => !used.has(u)));
+  } catch { /* 清不掉只是多佔一點空間 */ }
+}
+
+/**
+ * 新增／編輯題目。編輯時答案先遮住，按「顯示答案」才看得到。
+ * 圖片：點縮圖選檔上傳；複製圖片後 Ctrl+V 貼上（貼到最後點過的那一格）；🔗 填網址。
+ */
 function openEditor(q) {
   const isNew = !q;
   let answer = null;
@@ -178,35 +196,116 @@ function openEditor(q) {
   const opts = q ? q.options.map((o) => ({ ...o })) : [{ t: '' }, { t: '' }, { t: '' }, { t: '' }];
   const typeId = q?.type_id || (B.type !== 'all' ? B.type : B.types[0]?.id);
   let points = q?.points ?? 1;
+  let qImg = q?.image_url || '';
+  const oldImgs = imagesOf(q);
+  const fresh = new Set(); // 這次編輯上傳的圖
+  let busy = 0; // 上傳中的張數
+  let target = 'q'; // Ctrl+V 貼上的圖要放哪一格：'q' 或選項編號
+  let saved = false;
+
   const m = modal(`
     <h3>${isNew ? '新增題目' : '編輯題目'}${B.test ? ' <span class="test-flag">測試題庫</span>' : ''}<button class="x" data-close>✕</button></h3>
     <div class="row"><label>題型</label><select data-type style="max-width:240px">${B.types.map((t) => `<option value="${t.id}" ${t.id === typeId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
       <label style="min-width:auto">分數</label><span class="stepper"><button data-p="-1">−</button><b class="num" data-pv>${points}</b><button data-p="1">＋</button></span></div>
-    <div class="row"><textarea data-prompt rows="3" placeholder="題目">${esc(q?.prompt || '')}</textarea></div>
-    <div class="row"><input data-img placeholder="題目圖片網址（可以不填）" value="${esc(q?.image_url || '')}"></div>
+    <div class="q-edit-main">
+      <textarea data-prompt rows="3" placeholder="題目">${esc(q?.prompt || '')}</textarea>
+      <div data-qslot></div>
+    </div>
     <div class="row" style="justify-content:space-between"><b>選項</b>${isNew ? '<span class="note">按字母選正確答案</span>' : '<button data-reveal>顯示答案才能改</button>'}</div>
     <div data-opts></div>
-    <div class="row"><button data-addopt>＋ 選項</button></div>
+    <div class="row"><button data-addopt>＋ 選項</button><span class="note">圖片：點方框選檔，或複製圖片後按 Ctrl+V</span></div>
     <div class="row"><input data-note placeholder="備註（主持人看的，可以不填）" value="${esc(q?.note || '')}"></div>
-    <div class="actions"><button data-close>取消</button><button class="btn-primary" data-ok>儲存</button></div>`, { wide: true });
+    <input type="file" accept="image/*" data-file hidden>
+    <div class="actions"><button data-close>取消</button><button class="btn-primary" data-ok>儲存</button></div>`,
+  {
+    wide: true,
+    onClose: () => { if (!saved) removeImages(sb, [...fresh]); }, // 取消的話，剛上傳的圖不留
+  });
 
+  const slot = (key, url, label) => `
+    <div class="img-slot ${url ? 'has' : ''}" data-slot="${key}">
+      <button class="thumb" data-up="${key}" title="選圖片上傳">${url ? `<img src="${esc(url)}" alt="">` : `<span>📷<small>${label}</small></span>`}</button>
+      <div class="slot-btns"><button data-url="${key}" title="改用網址">🔗</button>${url ? `<button data-clr="${key}" title="拿掉圖片">✕</button>` : ''}</div>
+    </div>`;
+  const drawQ = () => { m.el.querySelector('[data-qslot]').innerHTML = slot('q', qImg, '題目圖'); };
   const drawOpts = () => {
     m.el.querySelector('[data-opts]').innerHTML = opts.map((o, i) => `
       <div class="opt-edit"><button class="pick ${revealed && answer === i ? 'on' : ''}" data-pick="${i}" ${revealed ? '' : 'disabled'}>${LETTERS[i]}</button>
-        <input data-t="${i}" placeholder="文字" value="${esc(o.t || '')}"><input data-i="${i}" placeholder="圖片網址" value="${esc(o.img || '')}">
+        <input data-t="${i}" placeholder="${o.img ? '文字（可以留空）' : '文字'}" value="${esc(o.t || '')}">
+        ${slot(i, o.img, '')}
         <button data-rm="${i}" ${opts.length <= 2 ? 'disabled' : ''}>✕</button></div>`).join('');
     m.el.querySelector('[data-addopt]').disabled = opts.length >= 4;
   };
-  const sync = () => {
-    m.el.querySelectorAll('[data-t]').forEach((x) => { opts[x.dataset.t].t = x.value; });
-    m.el.querySelectorAll('[data-i]').forEach((x) => { const v = x.value.trim(); if (v) opts[x.dataset.i].img = v; else delete opts[x.dataset.i].img; });
+  const sync = () => m.el.querySelectorAll('[data-t]').forEach((x) => { opts[x.dataset.t].t = x.value; });
+  const setImg = (key, url) => {
+    sync();
+    if (key === 'q') { qImg = url; drawQ(); } else { if (url) opts[key].img = url; else delete opts[key].img; drawOpts(); }
   };
+  const getImg = (key) => (key === 'q' ? qImg : opts[key]?.img);
+  const upload = async (key, file) => {
+    if (!file) return;
+    target = key;
+    busy++;
+    const box = m.el.querySelector(`[data-slot="${key}"]`);
+    box?.classList.add('busy');
+    m.el.querySelector('[data-ok]').disabled = true;
+    try {
+      const url = await uploadImage(sb, file);
+      fresh.add(url);
+      if (getImg(key) !== undefined || key === 'q' || opts[key]) setImg(key, url);
+    } catch (e) {
+      toast('圖片上傳失敗：' + errText(e), { err: true });
+      box?.classList.remove('busy');
+    } finally {
+      busy--;
+      if (!busy) m.el.querySelector('[data-ok]').disabled = false;
+    }
+  };
+  drawQ();
   drawOpts();
+
+  // 點縮圖 → 選檔
+  const fileIn = m.el.querySelector('[data-file]');
+  let pickFor = null;
+  fileIn.onchange = () => { const f = fileIn.files[0]; fileIn.value = ''; if (pickFor != null) upload(pickFor, f); };
+  // 貼上圖片 → 放進最後點過的那一格
+  m.el.addEventListener('paste', (e) => {
+    const f = fileFromPaste(e);
+    if (!f) return;
+    e.preventDefault();
+    upload(target, f);
+  });
+  m.el.addEventListener('focusin', (e) => {
+    if (e.target.matches('[data-prompt]')) target = 'q';
+    else if (e.target.dataset.t != null) target = Number(e.target.dataset.t);
+  });
+  // 把圖片檔拖到方框上
+  m.el.addEventListener('dragover', (e) => { if (e.target.closest('[data-slot]')) e.preventDefault(); });
+  m.el.addEventListener('drop', (e) => {
+    const s = e.target.closest('[data-slot]');
+    const f = e.dataTransfer?.files?.[0];
+    if (!s || !f) return;
+    e.preventDefault();
+    upload(s.dataset.slot === 'q' ? 'q' : Number(s.dataset.slot), f);
+  });
+
   m.el.addEventListener('click', async (e) => {
+    const key = (v) => (v === 'q' ? 'q' : Number(v));
+    const up = e.target.closest('[data-up]');
+    if (up) { pickFor = key(up.dataset.up); target = pickFor; fileIn.click(); return; }
+    const ur = e.target.closest('[data-url]');
+    if (ur) {
+      const k = key(ur.dataset.url);
+      const v = window.prompt('圖片網址', getImg(k) || '');
+      if (v != null) setImg(k, v.trim());
+      return;
+    }
+    const cl = e.target.closest('[data-clr]');
+    if (cl) { setImg(key(cl.dataset.clr), ''); return; }
     const p = e.target.closest('[data-p]');
     if (p) { points = Math.max(1, Math.min(10, points + Number(p.dataset.p))); m.el.querySelector('[data-pv]').textContent = points; }
     const pk = e.target.closest('[data-pick]');
-    if (pk) { sync(); answer = Number(pk.dataset.pick); drawOpts(); }
+    if (pk) { sync(); answer = Number(pk.dataset.pick); target = answer; drawOpts(); }
     const rm = e.target.closest('[data-rm]');
     if (rm) { sync(); const i = Number(rm.dataset.rm); opts.splice(i, 1); if (answer === i) answer = null; else if (answer > i) answer--; drawOpts(); }
     if (e.target.closest('[data-addopt]')) { sync(); if (opts.length < 4) opts.push({ t: '' }); drawOpts(); }
@@ -215,7 +314,9 @@ function openEditor(q) {
       catch (err) { toast(errText(err), { err: true }); }
     }
   });
+
   m.el.querySelector('[data-ok]').onclick = async () => {
+    if (busy) return;
     sync();
     const prompt = m.el.querySelector('[data-prompt]').value.trim();
     const clean = opts.map((o) => { const x = { t: (o.t || '').trim() }; if (o.img) x.img = o.img; return x; });
@@ -224,16 +325,21 @@ function openEditor(q) {
     if (isNew && answer == null) { toast('按字母選正確答案'); return; }
     const row = {
       type_id: m.el.querySelector('[data-type]').value, prompt, points, options: clean,
-      image_url: m.el.querySelector('[data-img]').value.trim() || null,
+      image_url: qImg || null,
       note: m.el.querySelector('[data-note]').value.trim() || null,
     };
     try {
-      if (isNew) must(await sb.from('questions').insert({ ...row, answer, is_test: B.test }));
+      let id = q?.id;
+      if (isNew) id = must(await sb.from('questions').insert({ ...row, answer, is_test: B.test }).select('id').single()).id;
       else {
         if (revealed) row.answer = answer;
         else if (clean.length !== q.options.length) { toast('改了選項數量，要先「顯示答案」確認正確答案'); return; }
         must(await sb.from('questions').update(row).eq('id', q.id));
       }
+      saved = true;
+      // 換掉或拿掉的圖、上傳了又沒用到的圖，從空間裡清掉
+      const now = new Set(imagesOf(row));
+      cleanImages([...oldImgs, ...fresh].filter((u) => !now.has(u)), id);
       m.close();
       toast(isNew ? '已新增' : '已儲存');
       render();

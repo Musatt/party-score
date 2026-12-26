@@ -446,3 +446,20 @@ revoke all on function public.segment_delete_round(uuid, int) from public;
 revoke all on function public.segment_restore_round(uuid, int, jsonb) from public;
 grant execute on function public.segment_delete_round(uuid, int) to anon, authenticated;
 grant execute on function public.segment_restore_round(uuid, int, jsonb) to anon, authenticated;
+
+-- ============================================================
+--  題目圖片（Storage）：公開讀，只有主控台裝置能上傳、刪除
+--  網頁上傳前會先縮到長邊 1600 像素的 JPEG（js/games/quiz/images.js）
+-- ============================================================
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('quiz-images', 'quiz-images', true, 3145728, array['image/jpeg','image/png','image/webp','image/gif'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+create policy "quiz images: host read" on storage.objects for select to anon, authenticated
+  using (bucket_id = 'quiz-images' and public.is_host());
+create policy "quiz images: host upload" on storage.objects for insert to anon, authenticated
+  with check (bucket_id = 'quiz-images' and public.is_host());
+create policy "quiz images: host update" on storage.objects for update to anon, authenticated
+  using (bucket_id = 'quiz-images' and public.is_host());
+create policy "quiz images: host delete" on storage.objects for delete to anon, authenticated
+  using (bucket_id = 'quiz-images' and public.is_host());
