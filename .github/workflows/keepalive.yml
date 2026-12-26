@@ -50,8 +50,7 @@ jobs:
           done
 
           if [ "$fail" = "1" ]; then
-            echo "::error::資料庫沒有正常回應，多半是被暫停了——"\
-"到 https://supabase.com/dashboard/project/ebpypvjzqrmuwedvoasm 按 Restore project。"
+            echo "::error::資料庫沒有正常回應，多半是被暫停了。到 https://supabase.com/dashboard/project/ebpypvjzqrmuwedvoasm 按 Restore project。"
             exit 1
           fi
           echo "三張表都正常。"
