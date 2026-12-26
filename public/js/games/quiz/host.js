@@ -21,12 +21,12 @@ import { optCards } from './shared.js';
 export const id = 'quiz';
 export const name = '選擇題問答';
 export const icon = '❓';
+export const blurb = '手機作答，答對自動加分';
 export const manage = { href: 'bank.html', label: '題庫與題型' };
 export const fixedRounds = true; // 局數＝題數，不能手動增減
 export const roundLabel = (n) => `第 ${n} 題`;
 
 const meta = {}; // segId → quizzes 那一列（null = 讀取中）
-const answerCache = new Map(); // `${segId}:${idx}` → 答案
 let panel = null; // { m, segId }
 let timer = null;
 
@@ -41,25 +41,13 @@ async function loadMeta(ctx, segId) {
   } catch { delete meta[segId]; }
 }
 
-async function loadAnswer(ctx, segId, idx) {
-  const key = segId + ':' + idx;
-  answerCache.set(key, null);
-  try {
-    const r = must(await ctx.sb.from('quiz_items').select('question_id, questions(answer)').eq('segment_id', segId).eq('idx', idx).single());
-    answerCache.set(key, r.questions?.answer ?? null);
-    ctx.rerender();
-  } catch { answerCache.delete(key); }
-}
-
-/** 主控台現在看不看得到答案：公布後一定看得到；不是盲主持就先看得到 */
+/**
+ * 主控台什麼時候看得到答案：**只有公布之後**。
+ * 主持人自己也可能在玩，而且沒有電視時主控台就是大螢幕，所以公布前一律不顯示，沒有「先看答案」的選項。
+ * （舊的段落如果存了 blind = false 也一樣不顯示）
+ */
 function knownAnswer(ctx, sg, live) {
-  if (live.answer != null) return live.answer;
-  const q = meta[sg.id];
-  if (!q || q.blind || live.idx < 0 || live.phase === 'ready' || live.phase === 'finished') return null;
-  const key = sg.id + ':' + live.idx;
-  if (answerCache.has(key)) return answerCache.get(key);
-  loadAnswer(ctx, sg.id, live.idx);
-  return null;
+  return live.answer ?? null;
 }
 
 // ---------- 段落上方的控制列 ----------
@@ -94,7 +82,6 @@ export function bar(ctx, sg) {
   startTimer(live);
   return `<div class="game-bar">
     <span class="gb-state">${state}</span>
-    ${q?.blind ? '<span class="pill dark">盲主持</span>' : ''}
     ${ctx.bundle.session.is_test ? '<span class="test-flag">測試題庫</span>' : ''}
     <span class="spacer"></span>
     ${ctx.isEnded() ? '' : mainButtons(live)}
@@ -268,7 +255,6 @@ async function swap(ctx, sg) {
     const pick = drawOne(pool, slot.type_id || null, new Set());
     if (!pick) { toast('這個題型沒有題目可以換了', { err: true }); return; }
     must(await ctx.sb.from('quiz_items').update({ question_id: pick.id }).eq('segment_id', sg.id).eq('idx', live.idx));
-    answerCache.delete(sg.id + ':' + live.idx);
     must(await ctx.sb.rpc('quiz_show', { p_segment: sg.id, p_idx: live.idx }));
     ctx.refetch();
   } catch (e) { toast(errText(e), { err: true }); }
@@ -323,7 +309,6 @@ export async function create(ctx) {
 
   let N = 12;
   let secs = 20;
-  let blind = true;
   const defSlots = (n) => Array.from({ length: n }, (_, i) => ({
     type_id: hasQ.length ? hasQ[i % hasQ.length].id : null,
     double: i === n - 1 || (n >= 8 && i === Math.floor(n / 2) - 1),
@@ -335,7 +320,6 @@ export async function create(ctx) {
     <div class="row"><label>名稱</label><input data-name maxlength="16" value="${nth > 1 ? `問答 ${nth}` : '問答'}"></div>
     <div class="row"><label>題數</label><span class="stepper"><button data-n="-1">−</button><b class="num" data-nv>${N}</b><button data-n="1">＋</button></span><span class="note" data-mins></span></div>
     <div class="row"><label>作答</label><div class="seg" data-secs>${[0, 10, 15, 20, 30, 45, 60].map((s) => `<button class="${s === secs ? 'on' : ''}" data-v="${s}">${s ? s + ' 秒' : '不限時'}</button>`).join('')}</div></div>
-    <div class="row"><label>主持</label><div class="seg" data-blind><button class="on" data-v="1">盲主持（答案公布才看得到）</button><button data-v="0">先看答案</button></div></div>
     ${ctx.scoring.fields(null)}
     <hr>
     <div class="row"><b>每一格的題型</b><span class="note">×2 = 這題分數加倍</span></div>
@@ -343,7 +327,8 @@ export async function create(ctx) {
     <div class="row"><b>題庫裡還能抽</b></div>
     <div class="avail" data-avail></div>
     <p class="note" data-warn></p>
-    <div class="actions"><button data-close>取消</button><button class="btn-primary big" data-ok>抽題並建立</button></div>`, { wide: true });
+    <div class="actions"><button data-back>‹ 換一種</button><span style="flex:1"></span><button class="btn-primary big" data-ok>抽題並建立</button></div>`, { wide: true });
+  m.el.querySelector('[data-back]').onclick = () => { m.close(); ctx.addSegment(); };
   ctx.scoring.bind(m.el);
 
   const draw = () => {
@@ -385,8 +370,6 @@ export async function create(ctx) {
     if (d) { const s = slots[Number(d.dataset.dbl)]; s.double = !s.double; draw(); }
     const sc = e.target.closest('[data-secs] button');
     if (sc) { secs = Number(sc.dataset.v); m.el.querySelectorAll('[data-secs] button').forEach((x) => x.classList.toggle('on', x === sc)); }
-    const bl = e.target.closest('[data-blind] button');
-    if (bl) { blind = bl.dataset.v === '1'; m.el.querySelectorAll('[data-blind] button').forEach((x) => x.classList.toggle('on', x === bl)); }
   });
   m.el.addEventListener('change', (e) => {
     const s = e.target.closest('[data-slot]');
@@ -411,11 +394,12 @@ export async function create(ctx) {
         name: m.el.querySelector('[data-name]').value.trim() || '問答', ...ctx.scoring.read(m.el),
       }).select().single());
       segId = sg.id;
-      must(await ctx.sb.from('quizzes').insert({ segment_id: segId, session_id: sid, slots, seconds: secs, blind }));
+      must(await ctx.sb.from('quizzes').insert({ segment_id: segId, session_id: sid, slots, seconds: secs, blind: true }));
       must(await ctx.sb.from('quiz_items').insert(picks.map((q, i) => ({ segment_id: segId, idx: i, question_id: q.id, is_double: slots[i].double }))));
       must(await ctx.sb.from('quiz_live').insert({ segment_id: segId, session_id: sid, total: picks.length }));
       must(await ctx.sb.from('sessions').update({ current_segment_id: segId, screen_view: 'auto' }).eq('id', sid));
       m.close();
+      ctx.leaveOverview();
       toast(`抽好 ${picks.length} 題：${[...new Set(picks.map((q) => typeName.get(q.type_id)))].join('、')}`);
       ctx.refetch();
     } catch (e) {

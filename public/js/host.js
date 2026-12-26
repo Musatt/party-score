@@ -55,6 +55,8 @@ const ctx = {
   isEnded: () => isEnded(),
   nextSort: () => S.bundle.segments.reduce((mx, g) => Math.max(mx, g.sort), 0) + 1,
   scoring: { fields: scoringFields, read: readScoring, bind: bindScoring },
+  addSegment: () => openAddSegment(), // 遊戲設定畫面的「‹ 換一種」
+  leaveOverview: () => { if (S.overview) setOverview(false); }, // 建好段落後直接看那一段
 };
 
 // ============================================================
@@ -619,41 +621,46 @@ function bindScoring(root) {
   });
 }
 
+/** ＋段落：第一步只選種類，點了就直接進那一種的設定 */
 function openAddSegment() {
   if (!S.bundle || isEnded()) return;
-  const n = S.bundle.segments.length + 1;
   const m = modal(`
     <h3>新增段落<button class="x" data-close>✕</button></h3>
     <div class="kind-list">
-      <button class="kind on" data-kind="manual"><b>✏️ 手動計分</b><span>撲克牌、桌遊、真人遊戲…主持人自己打分</span></button>
-      ${GAMES.map((g) => `<button class="kind" data-kind="${g.id}"><b>${g.icon} ${esc(g.name)}</b><span>手機作答，答對自動加分</span></button>`).join('')}
-    </div>
-    <div data-manual>
-      <div class="row"><label>名稱</label><input data-name maxlength="16" placeholder="例如：撲克牌" value=""></div>
-      ${scoringFields(null)}
-    </div>
-    <div class="actions"><button data-close>取消</button><button class="btn-primary" data-ok>建立</button></div>`);
-  bindScoring(m.el);
-  let kind = 'manual';
+      <button class="kind" data-kind="manual"><b>✏️ 手動計分</b><span>撲克牌、桌遊、真人遊戲…主持人自己打分</span></button>
+      ${GAMES.map((g) => `<button class="kind" data-kind="${g.id}"><b>${g.icon} ${esc(g.name)}</b><span>${esc(g.blurb || '')}</span></button>`).join('')}
+    </div>`);
   m.el.querySelectorAll('[data-kind]').forEach((b) => {
     b.onclick = () => {
-      kind = b.dataset.kind;
-      m.el.querySelectorAll('[data-kind]').forEach((x) => x.classList.toggle('on', x === b));
-      m.el.querySelector('[data-manual]').hidden = kind !== 'manual';
-      m.el.querySelector('[data-ok]').textContent = kind === 'manual' ? '建立' : '下一步';
+      m.close();
+      if (b.dataset.kind === 'manual') openAddManual();
+      else gameOf(b.dataset.kind).create(ctx);
     };
   });
-  m.el.querySelector('[data-ok]').onclick = async () => {
-    if (kind !== 'manual') { m.close(); gameOf(kind).create(ctx); return; }
+}
+
+function openAddManual() {
+  const n = S.bundle.segments.length + 1;
+  const m = modal(`
+    <h3>✏️ 手動計分<button class="x" data-close>✕</button></h3>
+    <div class="row"><label>名稱</label><input data-name maxlength="16" placeholder="例如：撲克牌"></div>
+    ${scoringFields(null)}
+    <div class="actions"><button data-back>‹ 換一種</button><span style="flex:1"></span><button class="btn-primary" data-ok>建立</button></div>`);
+  bindScoring(m.el);
+  if (matchMedia('(hover: hover)').matches) m.el.querySelector('[data-name]').focus();
+  m.el.querySelector('[data-back]').onclick = () => { m.close(); openAddSegment(); };
+  m.el.querySelector('[data-ok]').onclick = async (ev) => {
+    ev.target.disabled = true;
     const name = m.el.querySelector('[data-name]').value.trim() || `第 ${n} 段`;
     try {
       const sg = must(await sb.from('segments').insert({
         session_id: S.bundle.session.id, kind: 'manual', name, sort: ctx.nextSort(), rounds: 1, current_round: 1, ...readScoring(m.el),
       }).select().single());
       must(await sb.from('sessions').update({ current_segment_id: sg.id }).eq('id', S.bundle.session.id));
+      if (S.overview) setOverview(false);
       m.close();
       S.watcher?.refetch(0);
-    } catch (e) { toast(errText(e), { err: true }); }
+    } catch (e) { toast(errText(e), { err: true }); ev.target.disabled = false; }
   };
 }
 
