@@ -3,7 +3,7 @@
 // ============================================================
 //  網址：screen.html?c=代碼
 //  螢幕要顯示什麼，由主控台決定（📺 → 螢幕顯示）：
-//    自動     進行中顯示總排行；問答出題時顯示題目；局結束顯示頒獎台
+//    自動     進行中顯示總排行；問答出題時顯示題目；整場結束顯示頒獎台
 //    總排行／本段排行／加入 QR／頒獎台  固定顯示那一個
 //
 //  加分時：數字往上跑、旁邊跳出「+3」、名次換了整列滑過去、配音效。
@@ -50,14 +50,14 @@ async function boot() {
   if (!code) { askCode(); return; }
   let s;
   try { s = await db.findSessionByCode(code); } catch { msg('連不上資料庫'); return; }
-  if (!s) { msg(`找不到代碼 ${esc(code)} 的局`); return; }
+  if (!s) { msg(`找不到代碼 ${esc(code)} 的場`); return; }
   db.syncClock();
   db.watchSession(s.id, onBundle, (st) => { $('net').className = 'net ' + (st === 'ok' ? 'ok' : 'bad'); });
 }
 
 function askCode() {
   $('tapStart').hidden = true;
-  $('sMain').innerHTML = `<div class="s-msg"><div>輸入這一局的代碼<br><br><input id="codeIn" maxlength="4" autocomplete="off"></div></div>`;
+  $('sMain').innerHTML = `<div class="s-msg"><div>輸入這一場的代碼<br><br><input id="codeIn" maxlength="4" autocomplete="off"></div></div>`;
   const i = $('codeIn');
   i.focus();
   i.onkeydown = (e) => { if (e.key === 'Enter' && i.value.trim()) location.search = '?c=' + i.value.trim().toUpperCase(); };
@@ -88,7 +88,7 @@ function decide(b) {
 }
 
 function onBundle(b) {
-  if (!b.session) { msg('這一局已經被刪除了'); return; }
+  if (!b.session) { msg('這一場已經被刪除了'); return; }
   V.bundle = b;
   V.st = standings(b);
   const view = decide(b);

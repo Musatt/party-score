@@ -1,5 +1,5 @@
 // ============================================================
-//  資料層：連 Supabase、讀一整局、即時同步
+//  資料層：連 Supabase、讀一整場、即時同步
 // ============================================================
 //  三個畫面（主控台、螢幕、手機）都用這一份。
 //
@@ -58,7 +58,7 @@ export async function syncClock() {
 }
 export const serverNow = () => Date.now() + clockOffset;
 
-// ---------- 讀一局 ----------
+// ---------- 讀一場 ----------
 
 export async function findSessionByCode(code) {
   const c = String(code || '').trim().toUpperCase();
@@ -85,7 +85,7 @@ export async function loadBundle(sessionId) {
 }
 
 /**
- * 盯著一局。有變動就重讀，讀到新資料呼叫 onBundle(bundle)。
+ * 盯著一場。有變動就重讀，讀到新資料呼叫 onBundle(bundle)。
  * onStatus('ok' | 'bad') 用來亮連線燈。
  */
 export function watchSession(sessionId, onBundle, onStatus = () => {}) {
@@ -118,7 +118,7 @@ export function watchSession(sessionId, onBundle, onStatus = () => {}) {
     const filter = t === 'sessions' ? `id=eq.${sessionId}` : `session_id=eq.${sessionId}`;
     ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: t, filter }, () => refetch());
     ch.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: t, filter }, () => refetch());
-    // 刪除事件沒辦法照局過濾，收到就重讀（例如「復原」就是刪掉一筆紀錄）
+    // 刪除事件沒辦法照場過濾，收到就重讀（例如「復原」就是刪掉一筆紀錄）
     ch.on('postgres_changes', { event: 'DELETE', schema: 'public', table: t }, () => refetch());
   }
   ch.subscribe((st) => {

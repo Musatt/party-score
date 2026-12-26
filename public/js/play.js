@@ -50,7 +50,7 @@ function msgScreen(title, sub) {
 }
 
 function onBundle(b) {
-  if (!b.session) { msgScreen('這一局已經被刪除了'); return; }
+  if (!b.session) { msgScreen('這一場已經被刪除了'); return; }
   P.b = b;
   P.st = standings(b);
   render();
@@ -102,7 +102,7 @@ function renderPick() {
       setMe(id);
     } catch (e) {
       $('joinGo').disabled = false;
-      alert(/full/.test(e.message) ? '人數滿了' : /closed/.test(e.message) ? '這一局不能自己加入' : '加入失敗，再試一次');
+      alert(/full/.test(e.message) ? '人數滿了' : /closed/.test(e.message) ? '這一場不能自己加入' : '加入失敗，再試一次');
     }
   };
   if (canJoin) { $('joinGo').onclick = go; $('nameIn').onkeydown = (e) => { if (e.key === 'Enter') go(); }; }
@@ -121,7 +121,7 @@ function renderHome(me) {
   const mine = P.st.by.get(me.id);
   const ended = b.session.status === 'ended';
   $('pMain').innerHTML = `
-    ${ended ? '<div class="card result">🏁 這一局結束了</div>' : ''}
+    ${ended ? '<div class="card result">🏁 這一場結束了</div>' : ''}
     <div class="card mine num" style="--c:${me.color}">
       <div><div class="lbl">我的分數</div><div class="score">${mine?.total ?? 0}</div></div>
       <div class="rank"><span class="lbl">名次</span><b>${mine ? '第 ' + mine.rank : '-'}</b><span class="lbl">／${b.participants.length}</span></div>

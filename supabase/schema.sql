@@ -133,13 +133,15 @@ create index on public.participants (session_id);
 create table public.segments (
   id uuid primary key default gen_random_uuid(),
   session_id uuid not null references public.sessions (id) on delete cascade,
-  kind text not null default 'manual' check (kind in ('manual', 'quiz')),
+  -- manual = 主持人自己打分；其他 = 遊戲外掛的代號（quiz…）。不寫死，加新遊戲不用改資料庫
+  kind text not null default 'manual' constraint segments_kind_check check (kind ~ '^[a-z][a-z0-9_-]{0,30}$'),
   name text not null,
   scoring text not null default 'direct' check (scoring in ('direct', 'rank')),
   rank_points int[] not null default '{5,3,1}',
   sort int not null default 0,
   status text not null default 'active' check (status in ('active', 'done')),
-  current_round int not null default 1,
+  current_round int not null default 1,   -- 目前在打的局（表格亮起來的那一欄）
+  rounds int not null default 1 check (rounds between 1 and 200),  -- 這段有幾局（表格有幾欄）
   created_at timestamptz not null default now(),
   ended_at timestamptz
 );
@@ -395,3 +397,52 @@ alter publication supabase_realtime add table
 -- ---------- 第一批題型（正式題庫的題目先留空） ----------
 insert into public.question_types (name, sort) values
   ('猜冠軍', 1), ('猜動漫角色', 2), ('猜真假', 3), ('猜比較', 4), ('猜年代', 5), ('放大局部', 6);
+
+-- ---------- 局的增減（2026-12-26 加的，migration: segment_rounds） ----------
+-- 刪掉手動段落的某一局：那一局的分數刪掉，後面的局往前遞補。回傳被刪的分數（給「復原」用）
+create or replace function public.segment_delete_round(p_segment uuid, p_round int)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare g public.segments; v jsonb;
+begin
+  if not public.is_host() then raise exception 'not host'; end if;
+  select * into g from public.segments where id = p_segment for update;
+  if g.id is null then raise exception 'no segment'; end if;
+  if g.kind <> 'manual' then raise exception 'not manual'; end if;
+  if g.rounds <= 1 then raise exception 'last round'; end if;
+  if p_round < 1 or p_round > g.rounds then raise exception 'bad round'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'participant_id', participant_id, 'points', points, 'reason', reason, 'source', source, 'created_at', created_at
+    ) order by id), '[]'::jsonb)
+    into v from public.score_events where segment_id = p_segment and round_no = p_round;
+  delete from public.score_events where segment_id = p_segment and round_no = p_round;
+  update public.score_events set round_no = round_no - 1 where segment_id = p_segment and round_no > p_round;
+  update public.segments set
+    rounds = g.rounds - 1,
+    current_round = case when g.current_round > p_round then g.current_round - 1
+                         else least(g.current_round, g.rounds - 1) end
+    where id = p_segment;
+  return v;
+end $$;
+
+-- 復原刪掉的局：把那一局插回原位、分數放回去
+create or replace function public.segment_restore_round(p_segment uuid, p_round int, p_events jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+declare g public.segments;
+begin
+  if not public.is_host() then raise exception 'not host'; end if;
+  select * into g from public.segments where id = p_segment for update;
+  if g.id is null then raise exception 'no segment'; end if;
+  if p_round < 1 or p_round > g.rounds + 1 then raise exception 'bad round'; end if;
+  update public.score_events set round_no = round_no + 1 where segment_id = p_segment and round_no >= p_round;
+  insert into public.score_events (session_id, segment_id, participant_id, points, round_no, reason, source, created_at)
+    select g.session_id, p_segment, (e->>'participant_id')::uuid, (e->>'points')::int, p_round,
+           e->>'reason', coalesce(e->>'source', 'manual'), coalesce((e->>'created_at')::timestamptz, now())
+    from jsonb_array_elements(coalesce(p_events, '[]'::jsonb)) e
+    where exists (select 1 from public.participants p where p.id = (e->>'participant_id')::uuid and p.session_id = g.session_id);
+  update public.segments set rounds = g.rounds + 1, current_round = p_round where id = p_segment;
+end $$;
+
+revoke all on function public.segment_delete_round(uuid, int) from public;
+revoke all on function public.segment_restore_round(uuid, int, jsonb) from public;
+grant execute on function public.segment_delete_round(uuid, int) to anon, authenticated;
+grant execute on function public.segment_restore_round(uuid, int, jsonb) to anon, authenticated;

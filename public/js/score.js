@@ -63,8 +63,8 @@ export function standings(bundle) {
       else if (!pending) r.award = seg.rank_points?.[r.rank - 1] ?? 0;
       totals.set(r.p.id, (totals.get(r.p.id) || 0) + r.award);
     }
-    // 這個段落用到第幾把（給每把明細用）
-    let maxRound = seg.current_round || 1;
+    // 這個段落有幾局（表格有幾欄）：以段落設定的局數為準，萬一有紀錄超出就跟著多開
+    let maxRound = seg.rounds || seg.current_round || 1;
     for (const r of rows) for (const k of r.rounds.keys()) if (k > maxRound) maxRound = k;
     return { seg, rows: sorted, by: new Map(rows.map((r) => [r.p.id, r])), pending, maxRound };
   });
@@ -75,7 +75,7 @@ export function standings(bundle) {
   return { rows, segs, by: new Map(rows.map((r) => [r.p.id, r])) };
 }
 
-/** 一局的文字結果（複製去群組用） */
+/** 一場的文字結果（複製去群組用） */
 export function resultText(bundle) {
   const st = standings(bundle);
   const s = bundle.session;
