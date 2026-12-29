@@ -58,6 +58,20 @@ export async function syncClock() {
 }
 export const serverNow = () => Date.now() + clockOffset;
 
+// ---------- 手機鑰匙（玩家證明「我就是這個人」用，瞎掰字典要） ----------
+
+const LS_PKEY = 'ps.pkey';
+export function phoneKey() {
+  let t = localStorage.getItem(LS_PKEY);
+  if (!t || t.length < 32) {
+    const b = new Uint8Array(24);
+    crypto.getRandomValues(b);
+    t = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(LS_PKEY, t);
+  }
+  return t;
+}
+
 // ---------- 讀一場 ----------
 
 export async function findSessionByCode(code) {
@@ -67,20 +81,24 @@ export async function findSessionByCode(code) {
 }
 
 export async function loadBundle(sessionId) {
-  const [s, p, g, e, l] = await Promise.all([
+  const [s, p, g, e, l, m, d] = await Promise.all([
     sb.from('sessions').select('*').eq('id', sessionId).maybeSingle(),
     sb.from('participants').select('*').eq('session_id', sessionId).order('sort').order('created_at'),
     sb.from('segments').select('*').eq('session_id', sessionId).order('sort').order('created_at'),
     sb.from('score_events').select('*').eq('session_id', sessionId).order('id'),
     sb.from('quiz_live').select('*').eq('session_id', sessionId),
+    sb.from('members').select('*').eq('session_id', sessionId).order('created_at'),
+    sb.from('bd_live').select('*').eq('session_id', sessionId),
   ]);
-  for (const r of [s, p, g, e, l]) if (r.error) throw r.error;
+  for (const r of [s, p, g, e, l, m, d]) if (r.error) throw r.error;
   return {
     session: s.data,
     participants: p.data,
     segments: g.data,
     events: e.data,
     live: Object.fromEntries(l.data.map((x) => [x.segment_id, x])),
+    members: m.data,                                              // 隊伍賽的隊員（一支手機一個人）
+    bd: Object.fromEntries(d.data.map((x) => [x.segment_id, x])), // 瞎掰字典的「現在」
   };
 }
 
@@ -113,7 +131,7 @@ export function watchSession(sessionId, onBundle, onStatus = () => {}) {
   };
 
   const ch = sb.channel('sess-' + sessionId + '-' + Math.random().toString(36).slice(2, 8));
-  const tables = ['sessions', 'participants', 'segments', 'score_events', 'quiz_live'];
+  const tables = ['sessions', 'participants', 'segments', 'score_events', 'quiz_live', 'members', 'bd_live'];
   for (const t of tables) {
     const filter = t === 'sessions' ? `id=eq.${sessionId}` : `session_id=eq.${sessionId}`;
     ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: t, filter }, () => refetch());

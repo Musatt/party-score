@@ -12,6 +12,7 @@
 import * as db from './db.js';
 import { standings } from './score.js';
 import { $, esc, signed, qrSVG, publicBase, LETTERS, sfx, unlockAudio, soundOn, setMuted } from './ui.js';
+import { stageHTML as bdStage, ticker as bdTicker } from './games/bd/shared.js';
 
 db.init(false);
 
@@ -26,6 +27,8 @@ const V = {
   scores: new Map(),     // 上一次畫面上的分數（算 +3 用）
   order: '',             // 上一次的名次順序（判斷有沒有換位）
   quizKey: '',
+  bdKey: '',
+  bdStop: () => {},
   timer: null,
   ticked: -1,
   joinBase: '',
@@ -83,6 +86,8 @@ function decide(b) {
   const lv = cs && b.live[cs.id];
   if (cs?.kind === 'quiz' && lv && ['question', 'locked', 'revealed'].includes(lv.phase)) return 'quiz';
   if (cs?.kind === 'quiz' && lv?.phase === 'finished') return 'segment';
+  const bl = cs && b.bd?.[cs.id];
+  if (cs?.kind === 'bd' && bl) return bl.phase === 'finished' ? 'segment' : 'bd';
   if (!b.participants.length) return 'join';
   return 'total';
 }
@@ -97,14 +102,16 @@ function onBundle(b) {
 
   const cs = curSeg(b);
   $('sTitle').textContent = b.session.name;
-  $('sSeg').textContent = (view === 'segment' || view === 'quiz') && cs ? cs.name : '';
+  $('sSeg').textContent = (view === 'segment' || view === 'quiz' || view === 'bd') && cs ? cs.name : '';
   const showJoin = b.session.status === 'live' && (view === 'total' || view === 'segment');
   $('sJoin').innerHTML = showJoin ? `<span>加入</span><b class="num">${b.session.code}</b><span class="mini-qr">${qrSVG(V.joinBase + 'play.html?c=' + b.session.code)}</span>` : '';
   document.title = `${b.session.name}・螢幕`;
 
   if (view !== 'quiz') { clearInterval(V.timer); V.quizKey = ''; }
+  if (view !== 'bd') { V.bdStop(); V.bdStop = () => {}; V.bdKey = ''; }
   if (view === 'total' || view === 'segment') renderBoard(changed);
   else if (view === 'quiz') renderQuiz();
+  else if (view === 'bd') renderBd();
   else if (view === 'join') renderJoin();
   else if (view === 'podium') { if (changed) renderPodium(); }
 }
@@ -304,6 +311,31 @@ function startTimer(lv) {
   };
   tick();
   V.timer = setInterval(tick, 200);
+}
+
+// ============================================================
+//  瞎掰字典（畫面跟主控台的主持畫面是同一份：games/bd/shared.js）
+// ============================================================
+
+function renderBd() {
+  const b = V.bundle;
+  const cs = curSeg(b);
+  const lv = b.bd[cs.id];
+  const qr = lv.phase === 'lobby' ? qrSVG(V.joinBase + 'play.html?c=' + b.session.code) : '';
+  $('sMain').innerHTML = bdStage(b, cs, lv, { qr });
+  const key = `${cs.id}:${lv.idx}:${lv.phase}`;
+  if (key !== V.bdKey) {
+    const prev = V.bdKey;
+    V.bdKey = key;
+    if (prev) {
+      if (lv.phase === 'write') sfx.show();
+      else if (lv.phase === 'vote') sfx.show();
+      else if (lv.phase === 'voted') sfx.buzz();
+      else if (lv.phase === 'reveal1' || lv.phase === 'reveal2') sfx.reveal();
+    }
+  }
+  V.bdStop();
+  V.bdStop = bdTicker(lv, () => db.sb.rpc('bd_tick', { p_segment: cs.id }));
 }
 
 // ============================================================

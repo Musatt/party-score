@@ -8,7 +8,7 @@
 //  加一個新遊戲：
 //    1. 建 games/<代號>/host.js，照 quiz/host.js 開頭寫的那幾樣 export
 //    2. 在下面 import 進來、放進 GAMES
-//    3. 電視和手機要顯示它的畫面的話，screen.js／play.js 也要加（目前只有問答）
+//    3. 電視和手機要顯示它的畫面的話，screen.js／play.js 也要加（問答、瞎掰字典）
 //  段落的 kind 欄位存的就是代號；資料庫不寫死，不用改。
 //
 //  ★ 每個遊戲都要遵守（2026-12-26 使用者定的）：
@@ -18,6 +18,7 @@
 // ============================================================
 
 import * as quiz from './quiz/host.js';
+import * as bd from './bd/host.js';
 
-export const GAMES = [quiz];
+export const GAMES = [quiz, bd];
 export const gameOf = (kind) => GAMES.find((g) => g.id === kind) || null;

@@ -463,3 +463,8 @@ create policy "quiz images: host update" on storage.objects for update to anon, 
   using (bucket_id = 'quiz-images' and public.is_host());
 create policy "quiz images: host delete" on storage.objects for delete to anon, authenticated
   using (bucket_id = 'quiz-images' and public.is_host());
+
+-- ============================================================
+-- 瞎掰字典：資料表、計分和玩家操作在 supabase/bd-game.sql（已套用，migration 名稱 bd_game）
+-- 測試題庫在 supabase/bd-test-bank.sql
+-- ============================================================

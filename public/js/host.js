@@ -166,7 +166,7 @@ const roundLabel = (sg, n) => gameOf(sg.kind)?.roundLabel?.(n) || `第 ${n} 局`
 const canEditRounds = (sg) => sg.kind === 'manual' || !gameOf(sg.kind)?.fixedRounds;
 /** 表格裡亮起來的那一欄：手動段落＝目前在打的局；問答＝現在出到第幾題 */
 function curRound(sg) {
-  const live = S.bundle.live[sg.id];
+  const live = S.bundle.live[sg.id] || S.bundle.bd?.[sg.id];
   if (live) return live.idx >= 0 && live.phase !== 'finished' ? live.idx + 1 : 0;
   return sg.current_round;
 }

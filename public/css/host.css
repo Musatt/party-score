@@ -308,3 +308,11 @@ table.matrix.overview td.pn .rk { display: inline-block; min-width: 1.4em; color
 .viewer.actual img { max-width: none; max-height: none; cursor: zoom-out; display: block; margin: 0 auto; }
 .viewer.actual .viewer-bar { position: fixed; left: 0; right: 0; bottom: 0; justify-content: center; background: rgba(8, 6, 24, .9); }
 .viewer-tip { font-size: 12px; opacity: .6; font-weight: 700; }
+
+/* 瞎掰字典：主持畫面裡的大螢幕（深色底，字級用固定像素） */
+.bd-stage { background: var(--bg-2); padding: 18px; min-height: 360px; }
+.bd-stage .bd { --u: 7px; }
+@media (max-width: 700px) { .bd-stage .bd { --u: 5.5px; } .bd-stage .bd-opts { grid-template-columns: 1fr; } .bd-stage .bd-lobby-body { flex-direction: column; } }
+.bd-secret { display: grid; gap: 10px; padding: 12px; border: 3px solid var(--ink); border-radius: 10px; background: #fff; line-height: 1.55; font-weight: 700; }
+.bd-secret b { display: block; font-size: 13px; color: var(--muted); }
+.bd-secret button { justify-self: start; }

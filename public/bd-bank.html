@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15123a">
+<title>派對計分・瞎掰字典題庫</title>
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="css/common.css">
+<link rel="stylesheet" href="css/host.css">
+</head>
+<body>
+
+<!-- 跟主控台同一組通行碼 -->
+<section id="gate" class="gate" hidden>
+  <div class="card gate-card">
+    <img src="img/icon.svg" alt="" class="gate-logo">
+    <h1>題庫</h1>
+    <p id="gateMsg" class="gate-msg"></p>
+    <input id="gatePass" type="password" autocomplete="current-password" placeholder="主控台通行碼">
+    <button id="gateGo" class="btn-primary big wide">進入</button>
+    <p class="gate-alt"><a href="./">回主控台</a></p>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <a class="back-link" href="./">‹ 主控台</a>
+    <span class="page-title">📖 瞎掰字典・題庫</span>
+    <span class="spacer"></span>
+    <div class="seg" id="bankKind">
+      <button data-v="0">正式題庫</button><button data-v="1">測試題庫</button>
+    </div>
+  </header>
+  <main id="bankMain" style="padding-bottom:60px"></main>
+</div>
+
+<script src="js/vendor/supabase.js"></script>
+<script type="module" src="js/games/bd/bank.js"></script>
+</body>
+</html>
