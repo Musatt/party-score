@@ -141,6 +141,7 @@ function openSession(id) {
   }
   localStorage.setItem(LS_SESSION, id);
   S.viewSegId = loadView(id);
+  S.liveSeen = undefined;
   S.watcher = db.watchSession(id, onBundle, setNet);
 }
 
@@ -155,6 +156,10 @@ function onBundle(b) {
   S.bundle = b;
   S.st = standings(b);
   if (S.viewSegId && !b.segments.some((g) => g.id === S.viewSegId)) S.viewSegId = null;
+  // 大家正在看的段落換了（開新段落、遊戲出題、按「讓大家看這段」），主控台也跟過去
+  const liveId = b.session.current_segment_id;
+  if (S.liveSeen !== undefined && S.liveSeen !== liveId && liveId) { S.viewSegId = liveId; saveView(); }
+  S.liveSeen = liveId;
   renderChrome();
   if (S.tab === 'score') renderScore();
   for (const g of GAMES) g.refresh?.(ctx);
