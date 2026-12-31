@@ -27,9 +27,11 @@ begin
     return case when tg_op = 'DELETE' then old else new end;
   end if;
   -- 參賽者：只擋新增、刪除、改名字和顏色（手機認領會更新 phone_at，不擋）
-  if tg_table_name = 'participants' and tg_op = 'UPDATE'
-     and new.name is not distinct from old.name and new.color is not distinct from old.color then
-    return new;
+  -- 分兩層判斷：score_events 沒有 name 欄位，寫在同一個條件裡會出錯
+  if tg_table_name = 'participants' and tg_op = 'UPDATE' then
+    if new.name is not distinct from old.name and new.color is not distinct from old.color then
+      return new;
+    end if;
   end if;
   raise exception 'ended';
 end $$;
@@ -171,11 +173,11 @@ revoke all on function public.submit_answer(uuid, int, uuid, int, uuid, text) fr
 grant execute on function public.submit_answer(uuid, int, uuid, int, uuid, text) to anon, authenticated;
 
 -- ---------- #3 相同答案合併 ----------
--- 比對用的寫法：全形半形統一、去頭尾空白和句尾標點、連續空白變一個、英文不分大小寫
+-- 比對用的寫法：全形半形統一、拿掉所有空白和句尾標點、英文不分大小寫
 create or replace function public.bd__norm(p text) returns text
 language sql immutable set search_path = '' as $$
-  select lower(regexp_replace(regexp_replace(btrim(normalize(coalesce(p, ''), NFKC)), '\s+', ' ', 'g'),
-    '[\s。．.,，、!！?？~～…]+$', ''))
+  select lower(regexp_replace(regexp_replace(normalize(coalesce(p, ''), NFKC), '\s+', '', 'g'),
+    '[。．.,，、!！?？~～…]+$', ''))
 $$;
 revoke execute on function public.bd__norm(text) from public, anon, authenticated;
 
