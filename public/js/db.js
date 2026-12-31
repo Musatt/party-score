@@ -137,7 +137,8 @@ export function watchSession(sessionId, onBundle, onStatus = () => {}) {
     ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: t, filter }, () => refetch());
     ch.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: t, filter }, () => refetch());
     // 刪除事件沒辦法照場過濾，收到就重讀（例如「復原」就是刪掉一筆紀錄）
-    ch.on('postgres_changes', { event: 'DELETE', schema: 'public', table: t }, () => refetch());
+    // 一次刪很多筆（例如重算分數）會連續收到很多個，300ms 內合併成一次重讀
+    ch.on('postgres_changes', { event: 'DELETE', schema: 'public', table: t }, () => refetch(300));
   }
   ch.subscribe((st) => {
     if (st === 'SUBSCRIBED') refetch(0);

@@ -82,6 +82,19 @@ export function confirmBox(title, body = '', { ok = '確定', danger = false } =
   });
 }
 
+/**
+ * 名字框：限制「字數」（中文、emoji 都算一個字），跟資料庫算法一樣。
+ * 不用 maxlength，因為 maxlength 把一個 emoji 算成 2～8 個。
+ */
+export function limitChars(input, n) {
+  if (!input) return;
+  input.addEventListener('input', () => {
+    const chars = [...input.value];
+    if (chars.length > n) input.value = chars.slice(0, n).join('');
+  });
+}
+export const charLen = (s) => [...(s || '')].length;
+
 // ---------- 提示 ----------
 
 let toastTimer = null;
@@ -107,6 +120,7 @@ export function errText(e) {
   if (/row-level security|permission|not host|42501/i.test(m)) return '這台裝置沒有主控台權限';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return '連不上網路';
   if (/duplicate key/i.test(m)) return '名字重複了';
+  if (/\bended\b/.test(m)) return '這一場已經結束，要改請先按「繼續這一場」';
   if (/violates foreign key.*question_types/i.test(m)) return '這個題型底下還有題目';
   return m || '發生錯誤';
 }

@@ -96,3 +96,7 @@ body { min-height: 100dvh; display: flex; flex-direction: column; }
 .bd-off { padding: 14px; font-weight: 700; line-height: 1.55; display: grid; gap: 6px; }
 .bd-off b { font-size: 14px; color: var(--muted); }
 .bd-off small { color: var(--muted); font-weight: 800; }
+
+/* 名單上已經有手機在用的名字（2026-12-31） */
+.pick-list .taken { opacity: .75; }
+.pick-list .taken-tag { margin-left: auto; font-size: .7em; font-weight: 800; opacity: .8; }

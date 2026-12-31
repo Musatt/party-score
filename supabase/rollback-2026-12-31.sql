@@ -1,0 +1,283 @@
+-- 還原 2026-12-31 的修正（只在新版出問題時用）。前端也要一起退回上一個版本（git revert）。
+drop trigger if exists guard_ended on public.score_events;
+drop trigger if exists guard_ended on public.participants;
+drop function if exists public.guard_ended_session();
+drop function if exists public.host_logout();
+drop index if exists public.participants_session_name_key;
+drop index if exists public.members_team_name_key;
+drop function if exists public.claim_person(uuid, uuid, text, boolean);
+drop function if exists public.player_join(uuid, text, boolean);
+drop function if exists public.member_join(uuid, uuid, text, text, boolean);
+drop function if exists public.submit_answer(uuid, int, uuid, int, uuid, text);
+drop function if exists public.bd__is_own(jsonb, uuid, uuid);
+drop function if exists public.bd__norm(text);
+
+create or replace function public.claim_person(p_session uuid, p_person uuid, p_key text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions; h text; old uuid[];
+begin
+  if length(coalesce(p_key, '')) < 24 then return 'bad_key'; end if;
+  select * into s from public.sessions where id = p_session;
+  if s.id is null then return 'no_session'; end if;
+  if s.mode = 'team' then
+    if not exists (select 1 from public.members where id = p_person and session_id = p_session) then return 'who'; end if;
+  else
+    if not exists (select 1 from public.participants where id = p_person and session_id = p_session) then return 'who'; end if;
+  end if;
+  h := encode(extensions.digest(p_key, 'sha256'), 'hex');
+  select coalesce(array_agg(person_id), '{}') into old
+    from public.person_keys where session_id = p_session and key_hash = h and person_id <> p_person;
+  delete from public.person_keys where person_id = any(old);
+  update public.participants set phone_at = null where id = any(old);
+  update public.members set phone_at = null where id = any(old);
+  insert into public.person_keys (person_id, session_id, key_hash) values (p_person, p_session, h)
+    on conflict (person_id) do update set key_hash = excluded.key_hash, updated_at = now();
+  update public.participants set phone_at = now() where id = p_person;
+  update public.members set phone_at = now() where id = p_person;
+  return 'ok';
+end $$;
+
+create or replace function public.member_join(p_session uuid, p_team uuid, p_name text, p_key text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions; mid uuid; n int; r text;
+begin
+  p_name := btrim(coalesce(p_name, ''));
+  if length(p_name) < 1 or length(p_name) > 12 then raise exception 'bad name'; end if;
+  select * into s from public.sessions where id = p_session;
+  if s.id is null or s.status <> 'live' or s.mode <> 'team' then raise exception 'closed'; end if;
+  if not exists (select 1 from public.participants where id = p_team and session_id = p_session) then raise exception 'who'; end if;
+  select id into mid from public.members where session_id = p_session and participant_id = p_team and name = p_name;
+  if mid is null then
+    select count(*) into n from public.members where session_id = p_session;
+    if n >= 80 then raise exception 'full'; end if;
+    insert into public.members (session_id, participant_id, name) values (p_session, p_team, p_name) returning id into mid;
+  end if;
+  r := public.claim_person(p_session, mid, p_key);
+  if r <> 'ok' then raise exception '%', r; end if;
+  return mid;
+end $$;
+
+create or replace function public.player_join(p_session uuid, p_name text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare s record; n int; new_id uuid; palette text[] := array['#ff4d4d','#3d8bff','#ffd23f','#2ed47a','#b06cff','#ff9f1c','#ff6fb5','#22d3ee','#c3e84a','#ff7a59','#7c8cff','#f5f5f5'];
+begin
+  p_name := btrim(coalesce(p_name, ''));
+  if length(p_name) < 1 or length(p_name) > 12 then raise exception 'bad name'; end if;
+  select * into s from public.sessions where id = p_session;
+  if not found or s.status <> 'live' or s.mode <> 'individual' then raise exception 'closed'; end if;
+  select id into new_id from public.participants where session_id = p_session and name = p_name;
+  if found then return new_id; end if;
+  select count(*) into n from public.participants where session_id = p_session;
+  if n >= 30 then raise exception 'full'; end if;
+  insert into public.participants (session_id, name, color, sort)
+    values (p_session, p_name, palette[(n % array_length(palette, 1)) + 1], n)
+    returning id into new_id;
+  return new_id;
+end $$;
+
+create or replace function public.submit_answer(p_segment uuid, p_idx int, p_participant uuid, p_choice int)
+returns text language plpgsql security definer set search_path = '' as $$
+declare lv record; n_total int; n_answered int;
+begin
+  select * into lv from public.quiz_live where segment_id = p_segment;
+  if not found or lv.phase <> 'question' or lv.idx <> p_idx then return 'closed'; end if;
+  if lv.deadline is not null and now() > lv.deadline + interval '1.5 seconds' then return 'late'; end if;
+  if not exists (select 1 from public.participants where id = p_participant and session_id = lv.session_id) then
+    return 'who';
+  end if;
+  if p_choice < 0 or p_choice >= jsonb_array_length(lv.options) then return 'bad'; end if;
+  insert into public.answers (segment_id, idx, participant_id, choice)
+    values (p_segment, p_idx, p_participant, p_choice)
+    on conflict do nothing;
+  if not found then return 'already'; end if;
+  update public.quiz_live
+    set answered = answered || to_jsonb(p_participant::text), updated_at = now()
+    where segment_id = p_segment and not (answered ? p_participant::text);
+  -- 全部的人都答了就自動停止作答
+  select count(*) into n_total from public.participants where session_id = lv.session_id;
+  select count(*) into n_answered from public.answers where segment_id = p_segment and idx = p_idx;
+  if n_answered >= n_total then
+    update public.quiz_live set phase = 'locked', updated_at = now()
+      where segment_id = p_segment and phase = 'question';
+  end if;
+  return 'ok';
+end $$;
+
+create or replace function public.bd__to_vote(p_segment uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare lv public.bd_live; it public.bd_items; g public.bd_games; q public.bd_questions;
+  v_truth text; v_backup boolean; v_opts jsonb;
+begin
+  select * into lv from public.bd_live where segment_id = p_segment for update;
+  if lv.phase is distinct from 'write' then return; end if;
+  select * into it from public.bd_items where segment_id = p_segment and idx = lv.idx;
+  select * into g from public.bd_games where segment_id = p_segment;
+  select * into q from public.bd_questions where id = it.question_id;
+  select w.text into v_truth from public.bd_writes w where w.segment_id = p_segment and w.idx = lv.idx and w.person_id = it.knower;
+  v_backup := v_truth is null;
+  if v_backup then v_truth := coalesce(q.short_answer, '（沒有答案）'); end if;
+  select jsonb_agg(z.o order by random()) into v_opts from (
+    select jsonb_build_object('t', v_truth, 'by', null) as o
+    union all
+    select jsonb_build_object('t', w.text, 'by', w.person_id)
+      from public.bd_writes w
+      where w.segment_id = p_segment and w.idx = lv.idx and w.person_id is distinct from it.knower and lv.writers ? w.person_id::text
+  ) z;
+  update public.bd_items set options = v_opts, truth_text = v_truth, used_backup = v_backup
+    where segment_id = p_segment and idx = lv.idx;
+  update public.bd_live set phase = 'vote', voted = '[]',
+    options = (select jsonb_agg(e.v -> 't' order by e.i) from jsonb_array_elements(v_opts) with ordinality as e(v, i)),
+    deadline = now() + make_interval(secs => g.vote_secs), updated_at = now()
+    where segment_id = p_segment;
+end $$;
+
+create or replace function public.bd__results(p_segment uuid, p_stage int) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare lv public.bd_live; it public.bd_items; q public.bd_questions; v_truth int; v_opts jsonb; v_tc jsonb;
+begin
+  select * into lv from public.bd_live where segment_id = p_segment;
+  select * into it from public.bd_items where segment_id = p_segment and idx = lv.idx;
+  select * into q from public.bd_questions where id = it.question_id;
+  select (o.i - 1)::int into v_truth from jsonb_array_elements(it.options) with ordinality as o(v, i)
+    where (o.v ->> 'by') is null limit 1;
+  select jsonb_agg(jsonb_build_object(
+      'i', o.i - 1, 'by', o.v -> 'by',
+      'votes', coalesce((select jsonb_agg(x.person_id order by x.updated_at) from public.bd_votes x
+                 where x.segment_id = p_segment and x.idx = lv.idx and x.choice = o.i - 1
+                   and x.person_id is distinct from it.knower and it.voters ? x.person_id::text), '[]'::jsonb))
+    order by o.i) into v_opts
+    from jsonb_array_elements(it.options) with ordinality as o(v, i)
+    where p_stage = 2 or (o.v ->> 'by') is not null;
+  if p_stage = 2 then v_tc := coalesce(it.team_choice, '{}');
+  else
+    select coalesce(jsonb_object_agg(e.k, e.val), '{}') into v_tc
+      from jsonb_each(coalesce(it.team_choice, '{}')) as e(k, val)
+      where e.val = 'null'::jsonb or (e.val #>> '{}')::int is distinct from v_truth;
+  end if;
+  return jsonb_build_object('stage', p_stage, 'opts', coalesce(v_opts, '[]'), 'team_choice', v_tc, 'setter', it.setter)
+    || case when p_stage = 2 then jsonb_build_object(
+         'truth', v_truth, 'knower', it.knower, 'official', q.answer,
+         'used_backup', it.used_backup, 'voided', it.voided) else '{}'::jsonb end;
+end $$;
+
+create or replace function public.bd__score(p_segment uuid, p_stage int) returns void
+language plpgsql security definer set search_path = '' as $$
+declare lv public.bd_live; it public.bd_items; s public.sessions; v_truth int; n int; rn int;
+begin
+  select * into lv from public.bd_live where segment_id = p_segment;
+  select * into it from public.bd_items where segment_id = p_segment and idx = lv.idx;
+  select * into s from public.sessions where id = lv.session_id;
+  rn := lv.idx + 1;
+  delete from public.score_events where segment_id = p_segment and round_no = rn and source = 'bd';
+  select (o.i - 1)::int into v_truth from jsonb_array_elements(it.options) with ordinality as o(v, i)
+    where (o.v ->> 'by') is null limit 1;
+
+  if s.mode = 'team' then
+    if it.voided and p_stage = 2 then
+      if exists (select 1 from public.participants where id = it.setter) then
+        insert into public.score_events (session_id, segment_id, participant_id, points, round_no, reason, source)
+          values (s.id, p_segment, it.setter, -1, rn, '知情者寫錯', 'bd');
+      end if;
+      return;
+    end if;
+    select count(*) into n from jsonb_each(coalesce(it.team_choice, '{}')) as e(k, val)
+      where e.val = 'null'::jsonb or (e.val #>> '{}')::int is distinct from v_truth;
+    if n > 0 and exists (select 1 from public.participants where id = it.setter) then
+      insert into public.score_events (session_id, segment_id, participant_id, points, round_no, reason, source)
+        values (s.id, p_segment, it.setter, n, rn, '猜題隊猜錯 ' || n || ' 隊', 'bd');
+    end if;
+    if p_stage = 2 then
+      insert into public.score_events (session_id, segment_id, participant_id, points, round_no, reason, source)
+        select s.id, p_segment, e.k::uuid, 1, rn, '猜中真答案', 'bd'
+        from jsonb_each(coalesce(it.team_choice, '{}')) as e(k, val)
+        where e.val <> 'null'::jsonb and (e.val #>> '{}')::int = v_truth
+          and exists (select 1 from public.participants p where p.id = e.k::uuid);
+    end if;
+    return;
+  end if;
+
+  -- 個人賽
+  if it.voided and p_stage = 2 then
+    if exists (select 1 from public.participants where id = it.knower) then
+      insert into public.score_events (session_id, segment_id, participant_id, points, round_no, reason, source)
+        values (s.id, p_segment, it.knower, -2, rn, '知情者寫錯', 'bd');
+    end if;
+    return;
+  end if;
+  insert into public.score_events (session_id, segment_id, participant_id, points, round_no, reason, source)
+    select s.id, p_segment, (o.v ->> 'by')::uuid, count(*)::int, rn, '騙到 ' || count(*) || ' 票', 'bd'
+    from jsonb_array_elements(it.options) with ordinality as o(v, i)
+    join public.bd_votes x on x.segment_id = p_segment and x.idx = lv.idx and x.choice = o.i - 1
+    where (o.v ->> 'by') is not null
+      and x.person_id is distinct from it.knower
+      and x.person_id::text <> (o.v ->> 'by')
+      and it.voters ? x.person_id::text
+      and exists (select 1 from public.participants p where p.id = (o.v ->> 'by')::uuid)
+    group by (o.v ->> 'by');
+  if p_stage = 2 then
+    insert into public.score_events (session_id, segment_id, participant_id, points, round_no, reason, source)
+      select s.id, p_segment, x.person_id, 2, rn, '猜中真答案', 'bd'
+      from public.bd_votes x
+      where x.segment_id = p_segment and x.idx = lv.idx and x.choice = v_truth
+        and x.person_id is distinct from it.knower and it.voters ? x.person_id::text
+        and exists (select 1 from public.participants p where p.id = x.person_id);
+  end if;
+end $$;
+
+create or replace function public.bd_vote(p_segment uuid, p_idx int, p_person uuid, p_key text, p_choice int) returns text
+language plpgsql security definer set search_path = '' as $$
+declare lv public.bd_live; it public.bd_items;
+begin
+  select * into lv from public.bd_live where segment_id = p_segment for update;
+  if lv.segment_id is null or lv.phase <> 'vote' or lv.idx <> p_idx then return 'closed'; end if;
+  if lv.deadline is not null and now() > lv.deadline + interval '2 seconds' then return 'late'; end if;
+  if not public.person_ok(lv.session_id, p_person, p_key) then return 'who'; end if;
+  if not (lv.voters ? p_person::text) then return 'not_voter'; end if;
+  select * into it from public.bd_items where segment_id = p_segment and idx = p_idx;
+  if p_choice is null then
+    delete from public.bd_votes where segment_id = p_segment and idx = p_idx and person_id = p_person;
+  else
+    if p_choice < 0 or p_choice >= jsonb_array_length(it.options) then return 'bad'; end if;
+    if (it.options -> p_choice ->> 'by') = p_person::text
+       or (p_person = it.knower and (it.options -> p_choice ->> 'by') is null) then return 'own'; end if;
+    insert into public.bd_votes (segment_id, idx, person_id, choice) values (p_segment, p_idx, p_person, p_choice)
+      on conflict (segment_id, idx, person_id) do update set choice = excluded.choice, updated_at = now();
+  end if;
+  update public.bd_live set
+    voted = (select coalesce(jsonb_agg(v.person_id), '[]') from public.bd_votes v where v.segment_id = p_segment and v.idx = p_idx),
+    updated_at = now()
+    where segment_id = p_segment;
+  return 'ok';
+end $$;
+
+create or replace function public.bd_me(p_segment uuid, p_person uuid, p_key text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare lv public.bd_live; it public.bd_items; v_own int; v_team uuid; v_tv jsonb;
+begin
+  select * into lv from public.bd_live where segment_id = p_segment;
+  if lv.segment_id is null or not public.person_ok(lv.session_id, p_person, p_key) then
+    return jsonb_build_object('ok', false);
+  end if;
+  select * into it from public.bd_items where segment_id = p_segment and idx = lv.idx;
+  if it.options is not null then
+    select (o.i - 1)::int into v_own from jsonb_array_elements(it.options) with ordinality as o(v, i)
+      where (o.v ->> 'by') = p_person::text or (p_person = it.knower and (o.v ->> 'by') is null) limit 1;
+  end if;
+  select participant_id into v_team from public.members where id = p_person;
+  if v_team is not null and lv.voters ? p_person::text then
+    select coalesce(jsonb_agg(jsonb_build_object('p', v.person_id, 'c', v.choice)), '[]') into v_tv
+      from public.bd_votes v join public.members m on m.id = v.person_id
+      where v.segment_id = p_segment and v.idx = lv.idx and m.participant_id = v_team;
+  end if;
+  return jsonb_build_object('ok', true, 'idx', lv.idx,
+    'text', (select text from public.bd_writes where segment_id = p_segment and idx = lv.idx and person_id = p_person),
+    'vote', (select choice from public.bd_votes where segment_id = p_segment and idx = lv.idx and person_id = p_person),
+    'own', v_own, 'team_votes', coalesce(v_tv, '[]'));
+end $$;
+
+grant execute on function public.claim_person(uuid, uuid, text) to anon, authenticated;
+grant execute on function public.member_join(uuid, uuid, text, text) to anon, authenticated;
+revoke all on function public.player_join(uuid, text) from public;
+grant execute on function public.player_join(uuid, text) to anon, authenticated;
+revoke all on function public.submit_answer(uuid, int, uuid, int) from public;
+grant execute on function public.submit_answer(uuid, int, uuid, int) to anon, authenticated;

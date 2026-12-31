@@ -155,3 +155,9 @@ body { overflow: hidden; cursor: default; }
   .qz-text { font-size: 4vh; }
   .qz-opt { font-size: 3.4vh; }
 }
+
+/* 電視遠看：名字標籤放大（2026-12-31） */
+.stage .bd-pc { font-size: calc(var(--u) * 3.2); padding: calc(var(--u) * .7) calc(var(--u) * 2); }
+.stage .bd-pc { font-size: max(22px, calc(var(--u) * 3.2)); }
+.stage .bd-votes .bd-pc { font-size: max(20px, calc(var(--u) * 2.6)); padding: calc(var(--u) * .45) calc(var(--u) * 1.4); background: var(--ink); color: #fff; border-color: #fff; }
+.stage .bd-who { font-size: .82em; }

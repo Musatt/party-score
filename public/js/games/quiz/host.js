@@ -154,7 +154,7 @@ function drawPanel(ctx) {
     return `<button class="chip ${cls}" ${ph === 'revealed' ? `data-act="q-toggle" data-pid="${p.id}"` : ''}><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${mark}</button>`;
   }).join('');
 
-  box.innerHTML = `
+  const html = `
     <h3>❓ ${esc(sg.name)}
       ${idx >= 0 && ph !== 'finished' ? `<span class="pill">第 ${idx + 1} / ${live.total} 題</span>` : ''}
       ${live.type_name && idx >= 0 && ph !== 'finished' ? `<span class="pill">${esc(live.type_name)}</span>` : ''}
@@ -168,6 +168,8 @@ function drawPanel(ctx) {
       ${ph === 'question' || ph === 'locked' ? '<button data-act="q-swap">🔄 換一題</button>' : ''}
       ${ph !== 'finished' && ph !== 'ready' && !isLast ? '<button data-act="q-finish">提早結束問答</button>' : ''}
     </div>`;
+  // 內容沒變就不要重畫，按鈕才不會在手指按下去的時候被換掉
+  if (panel.last !== html) { box.innerHTML = html; panel.last = html; }
   startTimer(live);
 }
 
@@ -333,6 +335,9 @@ export async function create(ctx) {
 
   const draw = () => {
     m.el.querySelector('[data-nv]').textContent = N;
+    // 題數不能超過題庫裡抽得到的題目
+    const plus = m.el.querySelector('[data-n="1"]');
+    if (plus) plus.disabled = N >= Math.min(40, pool.length);
     m.el.querySelector('[data-mins]').textContent = `約 ${Math.round(N * 1.9)} 分鐘`;
     m.el.querySelector('[data-slots]').innerHTML = slots.map((s, i) => `
       <div class="slot"><b>第 ${i + 1} 題</b>
@@ -361,7 +366,7 @@ export async function create(ctx) {
   m.el.addEventListener('click', (e) => {
     const n = e.target.closest('[data-n]');
     if (n) {
-      N = Math.max(1, Math.min(40, N + Number(n.dataset.n)));
+      N = Math.max(1, Math.min(40, pool.length || 1, N + Number(n.dataset.n)));
       const keep = slots.slice(0, N);
       slots = defSlots(N).map((d, i) => (keep[i] ? { ...keep[i], double: d.double } : d));
       draw();

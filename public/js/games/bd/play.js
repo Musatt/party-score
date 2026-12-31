@@ -62,6 +62,9 @@ async function loadPeek() {
 function draw() {
   if (!Q.root || !Q.c) return;
   const { b, seg, lv, person } = Q.c;
+  // 換題就把上一題沒送出的草稿丟掉，不要帶到下一題
+  const dk = `${seg.id}:${lv.idx}`;
+  if (Q.draftFor !== dk) { Q.draftFor = dk; Q.draft = ''; }
   const me = Q.me?.ok && Q.me.idx === lv.idx ? Q.me : null;
   const writer = (lv.writers || []).includes(person);
   const voter = (lv.voters || []).includes(person);
@@ -82,7 +85,7 @@ function draw() {
   Q.root.innerHTML = html;
   bind(me);
   updateCounts();
-  Q.stop = ticker(lv, () => db.sb.rpc('bd_tick', { p_segment: seg.id }));
+  Q.stop = ticker(lv, () => db.sb.rpc('bd_tick', { p_segment: seg.id }).then(() => {}));
 }
 
 function head() {
@@ -157,10 +160,13 @@ function optionList(me, voter) {
       if (mates.length) sub += `<span class="bd-mates">${mates.map((p) => esc(p.name)).join('、')}</span>`;
     }
     if (o && o.by != null) {
-      const a = personOf(b, o.by);
-      sub += `<span class="bd-by">✍ ${esc(a?.name || '?')}${!team && o.votes?.length ? `・騙到 ${o.votes.length} 票` : ''}</span>`;
+      const names = (o.bys?.length ? o.bys : [o.by]).map((id) => esc(personOf(b, id)?.name || '?')).join('、');
+      sub += `<span class="bd-by">✍ ${names}${!team && o.votes?.length ? `・騙到 ${o.votes.length} 票` : ''}</span>`;
     }
-    if (truth === i) sub += '<span class="bd-by">✔ 真答案</span>';
+    if (truth === i) {
+      const dups = (o?.dups || []).map((id) => esc(personOf(b, id)?.name || '?'));
+      sub += `<span class="bd-by">✔ 真答案${dups.length ? `・${dups.join('、')} 剛好也寫了這個` : ''}</span>`;
+    }
     return `<button class="bd-o ${cls}" data-o="${i}" ${canVote && !own ? '' : 'disabled'}><span class="opt-l">${letter(i)}</span>
       <span class="bd-ot"><span>${esc(t)}</span>${sub ? `<span class="bd-sub">${sub}</span>` : ''}</span></button>`;
   }).join('')}</div>`;
@@ -188,6 +194,12 @@ function afterList(me, voter) {
     msg = `${res.voided ? '<div class="card result no">⚠ 知情者寫錯了，這題不算</div>' : ''}
       <div class="card bd-off"><b>官方答案</b>${esc(res.official || '')}<small>知情者：${esc(kn?.name || '?')}${res.used_backup ? '（沒交，用了備用答案）' : ''}</small></div>`;
   }
+  // 這題自己沒交、沒投的話講清楚，免得以為系統吃掉
+  const person = Q.c.person;
+  const miss = [];
+  if (!team && me && (lv.writers || []).includes(person) && !me.text && person !== res.knower) miss.push('你這題沒交答案');
+  if (!team && me && voter && me.vote == null) miss.push('你這題沒投票');
+  if (miss.length) msg += `<div class="wait">${miss.join('，')}</div>`;
   return `${msg}<div class="card result ${pts > 0 ? 'ok' : ''}">${team ? '這題你們隊' : '這題你'} ${pts ? signed(pts) : '0'} 分${ph === 'reveal1' ? '<small>（還沒算猜中真答案的分）</small>' : ''}</div>`;
 }
 
@@ -216,11 +228,13 @@ function bind(me) {
     root.querySelector('[data-send]').onclick = async (ev) => {
       const text = ta.value.trim();
       if (!text || Q.busy) return;
+      if (lv.deadline && db.serverNow() > new Date(lv.deadline).getTime()) { alert('來不及了，時間到了'); return; }
       Q.busy = true;
       ev.target.disabled = true;
       try {
         const r = must(await db.sb.rpc('bd_write', { p_segment: seg.id, p_idx: lv.idx, p_person: person, p_key: db.phoneKey(), p_text: text }));
         if (r === 'ok') { Q.draft = ''; Q.me = { ...(Q.me || {}), ok: true, idx: lv.idx, text }; Q.key = ''; draw(); }
+        else if (r === 'who') document.dispatchEvent(new Event('ps:lost-me'));
         else alert({ late: '來不及了，時間到了', closed: '已經不能寫了', empty: '還沒寫字', long: '超過 30 個字', who: '認不出你是誰，重新整理再試', not_writer: '這題你不用寫' }[r] || '送不出去，再試一次');
       } catch { alert('送不出去，檢查網路再試一次'); }
       Q.busy = false;
@@ -239,6 +253,7 @@ function bind(me) {
       try {
         const r = must(await db.sb.rpc('bd_vote', { p_segment: seg.id, p_idx: lv.idx, p_person: person, p_key: db.phoneKey(), p_choice: choice }));
         if (r === 'ok') { Q.me = { ...me, vote: choice }; }
+        else if (r === 'who') { Q.busy = false; document.dispatchEvent(new Event('ps:lost-me')); return; }
         else if (r === 'late' || r === 'closed') alert('投票時間結束了');
         else if (r !== 'own') alert('沒投進去，再按一次');
       } catch { alert('沒投進去，檢查網路再按一次'); }

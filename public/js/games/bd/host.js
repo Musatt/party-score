@@ -23,6 +23,8 @@ export const roundLabel = (n) => `第 ${n} 題`;
 
 const lobbyN = {};   // segId → 主持人在報到畫面調過的題數（沒調過＝跟著人數走）
 let panel = null;    // { m, segId }
+const lobbyMax = {};  // segId → 題庫裡抽得到幾題（題數不能超過）
+let tickKey = '';
 let stopTick = () => {};
 let joinBase = '';
 publicBase().then((x) => { joinBase = x; });
@@ -68,8 +70,9 @@ function mainButtons(ctx, sg, lv) {
   const last = lv.idx >= lv.total - 1;
   if (ph === 'lobby') {
     const rd = readiness(ctx.bundle);
-    const n = lobbyN[sg.id] ?? defaultRounds(ctx.bundle);
-    return `<span class="stepper"><button data-act="bd-n" data-d="-1">−</button><b class="num">${n}</b><button data-act="bd-n" data-d="1">＋</button></span><span class="note">題</span>
+    const max = lobbyMax[sg.id];
+    const n = Math.min(lobbyN[sg.id] ?? defaultRounds(ctx.bundle), max || 60);
+    return `<span class="stepper"><button data-act="bd-n" data-d="-1">−</button><b class="num">${n}</b><button data-act="bd-n" data-d="1" ${max != null && n >= max ? 'disabled' : ''}>＋</button></span><span class="note">題${max != null ? `（最多 ${max}）` : ''}</span>
       <button class="btn-primary" data-act="bd-begin" ${rd.ok ? '' : 'disabled'}>▶ 開始</button>`;
   }
   if (ph === 'write') return `<span class="qz-timer num" data-bdt></span><button class="btn-hot" data-act="bd-adv">⏭ 不等了，開始投票</button>`;
@@ -84,10 +87,23 @@ function mainButtons(ctx, sg, lv) {
   return '';
 }
 
+/** 報到時先查題庫還能抽幾題，題數的「＋」到上限就停 */
+async function loadMax(ctx, sg) {
+  if (sg.id in lobbyMax) return;
+  lobbyMax[sg.id] = null;
+  try {
+    const g = must(await ctx.sb.from('bd_games').select('categories').eq('segment_id', sg.id).single());
+    lobbyMax[sg.id] = (await drawPool(ctx, g.categories)).length;
+    ctx.rerender();
+    drawPanel(ctx);
+  } catch { delete lobbyMax[sg.id]; }
+}
+
 export function bar(ctx, sg) {
   const lv = live(ctx, sg);
   if (!lv) return '';
   const ph = lv.phase;
+  if (ph === 'lobby') loadMax(ctx, sg);
   let state;
   if (ph === 'lobby') state = `報到中・${esc(readiness(ctx.bundle).msg)}`;
   else if (ph === 'finished') state = '瞎掰字典結束';
@@ -110,8 +126,12 @@ export function bar(ctx, sg) {
 }
 
 function startTick(ctx, sg) {
-  stopTick();
   const lv = live(ctx, sg);
+  const key = lv ? `${sg.id}:${lv.idx}:${lv.phase}:${lv.deadline}` : '';
+  if (key === tickKey) return; // 同一個階段的倒數已經在跑
+  tickKey = key;
+  stopTick();
+  stopTick = () => {};
   if (!lv) return;
   // 時間到：敲一下資料庫，讓它往下一個階段走（電視和手機也會敲，誰先都行）
   stopTick = ticker(lv, () => ctx.sb.rpc('bd_tick', { p_segment: sg.id }).then(() => ctx.refetch()));
@@ -140,7 +160,7 @@ function drawPanel(ctx) {
   if (!lv) { panel.m.close(); return; }
   const box = panel.m.el.querySelector('[data-bdp]');
   const qr = lv.phase === 'lobby' && joinBase ? qrSVG(joinBase + 'play.html?c=' + ctx.bundle.session.code) : '';
-  box.innerHTML = `
+  const html = `
     <h3>📖 ${esc(sg.name)}<button class="x" data-close>✕</button></h3>
     <div class="card bd-stage">${stageHTML(ctx.bundle, sg, lv, { qr })}</div>
     ${lv.phase !== 'finished' && !ctx.isEnded() ? `<div class="qz-ctrl">${mainButtons(ctx, sg, lv).replace(/class="btn-(\w+)"/g, 'class="btn-$1 big main"')}</div>` : ''}
@@ -149,11 +169,16 @@ function drawPanel(ctx) {
       ${lv.phase === 'lobby' ? '<button data-act="bd-roster">名單（移除報錯的人）</button>' : ''}
       ${!['lobby', 'finished'].includes(lv.phase) && lv.idx < lv.total - 1 ? '<button data-act="bd-finish">提早結束</button>' : ''}
     </div>`;
+  if (panel.last !== html) { box.innerHTML = html; panel.last = html; }
   startTick(ctx, sg);
 }
 
 export function refresh(ctx) {
   drawPanel(ctx);
+  // 主控台不管正在看哪一段，大家正在玩的瞎掰字典都要有人顧倒數
+  const s = ctx.bundle?.session;
+  const sg = s && ctx.bundle.segments.find((g) => g.id === s.current_segment_id && g.kind === id);
+  if (sg) startTick(ctx, sg);
 }
 
 // ---------- 按鈕 ----------
@@ -162,7 +187,7 @@ export async function act(ctx, sg, a, el) {
   if (a === 'bd-panel') return openPanel(ctx, sg);
   if (a === 'bd-n') {
     const cur = lobbyN[sg.id] ?? defaultRounds(ctx.bundle);
-    lobbyN[sg.id] = Math.max(1, Math.min(60, cur + Number(el.dataset.d)));
+    lobbyN[sg.id] = Math.max(1, Math.min(lobbyMax[sg.id] || 60, cur + Number(el.dataset.d)));
     ctx.rerender();
     drawPanel(ctx);
     return;
@@ -200,7 +225,7 @@ async function startQ(ctx, sg, idx) {
 async function begin(ctx, sg) {
   const rd = readiness(ctx.bundle);
   if (!rd.ok) { toast(rd.msg, { err: true }); return; }
-  const n = lobbyN[sg.id] ?? defaultRounds(ctx.bundle);
+  const n = Math.min(lobbyN[sg.id] ?? defaultRounds(ctx.bundle), lobbyMax[sg.id] || 60);
   try {
     const g = must(await ctx.sb.from('bd_games').select('*').eq('segment_id', sg.id).single());
     const pool = await drawPool(ctx, g.categories);
@@ -258,6 +283,7 @@ async function swap(ctx, sg) {
     must(await ctx.sb.from('bd_items').update({ question_id: pick.id }).eq('segment_id', sg.id).eq('idx', lv.idx));
     const r = await rpc(ctx, 'bd_start', { p_segment: sg.id, p_idx: lv.idx, p_keep_knower: true });
     if (r && r !== 'ok') toast(START_ERR[r] || r, { err: true });
+    ctx.refetch();
   } catch (e) { toast(errText(e), { err: true }); }
 }
 

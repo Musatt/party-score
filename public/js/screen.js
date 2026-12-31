@@ -335,7 +335,7 @@ function renderBd() {
     }
   }
   V.bdStop();
-  V.bdStop = bdTicker(lv, () => db.sb.rpc('bd_tick', { p_segment: cs.id }));
+  V.bdStop = bdTicker(lv, () => db.sb.rpc('bd_tick', { p_segment: cs.id }).then(() => {}));
 }
 
 // ============================================================

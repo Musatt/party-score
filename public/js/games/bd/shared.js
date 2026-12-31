@@ -120,16 +120,17 @@ export function stageHTML(b, sg, lv, { qr = '' } = {}) {
     let cls = '';
     let info = '';
     if (o && o.by != null) {
-      // 假答案：誰寫的、騙到誰
-      const author = personOf(b, o.by);
+      // 假答案：誰寫的（相同的答案會合併成一個選項，可能有好幾個作者）、騙到誰
+      const authors = (o.bys?.length ? o.bys : [o.by]).map((id) => personOf(b, id));
       const fooled = (o.votes || []).map((id) => personOf(b, id)).filter(Boolean);
       cls = 'fake';
-      info = `<span class="bd-who">✍ ${author ? esc(author.name) : '?'}${!team && fooled.length ? `・騙到 ${fooled.length} 票` : ''}</span>
+      info = `<span class="bd-who">✍ ${authors.map((a) => (a ? esc(a.name) : '?')).join('、')}${!team && fooled.length ? `・騙到 ${fooled.length} 票` : ''}</span>
         ${fooled.length ? `<span class="bd-votes">${fooled.map((p) => chip(p)).join('')}</span>` : ''}`;
     } else if (truth === i) {
       const guessed = (o?.votes || []).map((id) => personOf(b, id)).filter(Boolean);
+      const dups = (o?.dups || []).map((id) => personOf(b, id)).filter(Boolean);
       cls = 'truth';
-      info = `<span class="bd-who">✔ 真答案</span>${guessed.length ? `<span class="bd-votes">${guessed.map((p) => chip(p)).join('')}</span>` : ''}`;
+      info = `<span class="bd-who">✔ 真答案${dups.length ? `・${dups.map((p) => esc(p.name)).join('、')} 剛好也寫了這個` : ''}</span>${guessed.length ? `<span class="bd-votes">${guessed.map((p) => chip(p)).join('')}</span>` : ''}`;
     }
     const teams = team ? teamsOn(i) : [];
     return `<div class="bd-opt ${cls}"><span class="bd-l">${letter(i)}</span><div class="bd-ot"><div class="bd-txt">${esc(t)}</div>${info}
@@ -154,16 +155,26 @@ export function stageHTML(b, sg, lv, { qr = '' } = {}) {
   return `<div class="bd bd-vote ${opts.length > 6 ? 'many' : ''}">${head}<div class="bd-opts">${optHTML}</div>${foot}</div>`;
 }
 
-/** 倒數：每 250ms 更新所有 [data-bdt]；時間到呼叫 onZero 一次。回傳停止函式 */
+/** 倒數：每 250ms 更新所有 [data-bdt]。時間到呼叫 onZero；
+ *  如果畫面還沒換階段（呼叫失敗、網路慢），每 3 秒再叫一次，不會卡在 0。回傳停止函式 */
 export function ticker(lv, onZero) {
   if (!['write', 'vote'].includes(lv.phase) || !lv.deadline) return () => {};
   const end = new Date(lv.deadline).getTime();
-  let fired = false;
+  let next = 0;
+  let tries = 0; // 最多再叫一分鐘，避免換階段後還一直敲
   const tick = () => {
     const left = Math.max(0, Math.ceil((end - db.serverNow()) / 1000));
     const txt = left >= 60 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : String(left);
     document.querySelectorAll('[data-bdt]').forEach((x) => { x.textContent = txt; x.classList.toggle('low', left <= 5); });
-    if (left <= 0 && !fired) { fired = true; setTimeout(() => onZero?.(), 600); }
+    if (left <= 0) {
+      const now = Date.now();
+      if (!next) next = now + 600;
+      if (now >= next && tries < 20) {
+        next = now + 3000;
+        tries += 1;
+        try { Promise.resolve(onZero?.()).catch(() => {}); } catch { /* 下次再試 */ }
+      }
+    }
   };
   tick();
   const t = setInterval(tick, 250);

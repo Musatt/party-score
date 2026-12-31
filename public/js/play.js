@@ -15,7 +15,7 @@
 import * as db from './db.js';
 import { must } from './db.js';
 import { standings } from './score.js';
-import { $, esc, signed, LETTERS } from './ui.js';
+import { $, esc, signed, LETTERS, confirmBox, limitChars } from './ui.js';
 import * as bdPlay from './games/bd/play.js';
 
 db.init(false);
@@ -23,7 +23,7 @@ db.init(false);
 const params = new URLSearchParams(location.search);
 const code = (params.get('c') || '').trim().toUpperCase();
 
-const P = { b: null, st: null, me: null, mem: null, sid: null, timer: null, sending: false, key: '', claimed: '' };
+const P = { b: null, st: null, me: null, mem: null, sid: null, timer: null, sending: false, key: '', claimed: '', joining: null, force: false };
 const meKey = () => 'ps.me.' + P.sid;
 const memKey = () => 'ps.mem.' + P.sid;   // 隊伍賽：我是這一隊的哪個隊員
 const choiceKey = (seg, idx) => `ps.ans.${seg}.${idx}`;
@@ -39,6 +39,17 @@ async function boot() {
   db.syncClock();
   db.watchSession(s.id, onBundle, (st) => { $('net').className = 'net ' + (st === 'ok' ? 'ok' : 'bad'); });
 }
+
+/** 這支手機的身分被另一支手機選走了（寫答案、投票、作答時資料庫回「認不出你」） */
+function forgetMe() {
+  localStorage.removeItem(meKey()); localStorage.removeItem(memKey());
+  P.me = null; P.mem = null; P.claimed = ''; P.force = false;
+  if (P.b) render();
+}
+document.addEventListener('ps:lost-me', () => {
+  alert('你的名字被另一支手機選走了。請重新選自己的名字；如果那是你，選了之後按確定拿回來。');
+  forgetMe();
+});
 
 function askCode(err) {
   $('pMain').innerHTML = `<div class="center"><div class="stack">
@@ -70,7 +81,17 @@ function render() {
   const b = P.b;
   const me = b.participants.find((p) => p.id === P.me);
   document.title = b.session.name;
-  if (!me) { renderHeader(null); bdPlay.leave(); renderPick(); return; }
+  if (!me) {
+    // 剛加入：資料庫的名單還沒傳過來，先顯示「加入中」，不要閃回名單
+    if (P.me && P.joining === P.me && Date.now() - P.joinAt < 6000) {
+      renderHeader(null); bdPlay.leave(); clearInterval(P.timer);
+      if (!$('joinWait')) $('pMain').innerHTML = '<div class="center"><div class="sub" id="joinWait">加入中…</div></div>';
+      setTimeout(() => { if (P.b && P.joining === P.me) render(); }, 1500);
+      return;
+    }
+    renderHeader(null); bdPlay.leave(); renderPick(); return;
+  }
+  if (P.joining === me.id) P.joining = null;
   const mem = isTeam() ? (b.members || []).find((m) => m.id === P.mem && m.participant_id === me.id) : null;
   if (isTeam() && !mem) { renderHeader(me); bdPlay.leave(); renderMemberName(me); return; }
   renderHeader(me, mem);
@@ -91,8 +112,15 @@ async function claim(pid) {
   if (P.claimed === pid || P.claiming) return;
   P.claiming = true;
   try {
-    const r = must(await db.sb.rpc('claim_person', { p_session: P.sid, p_person: pid, p_key: db.phoneKey() }));
-    if (r === 'ok') P.claimed = pid;
+    let r = must(await db.sb.rpc('claim_person', { p_session: P.sid, p_person: pid, p_key: db.phoneKey(), p_force: P.force }));
+    if (r === 'taken') {
+      // 別支手機在用這個名字：問清楚是不是本人，是才搶過來
+      const who = isTeam() ? (P.b.members || []).find((m) => m.id === pid)?.name : P.b.participants.find((p) => p.id === pid)?.name;
+      if (await confirmBox(`「${who || ''}」已經有手機在用`, '是你嗎？按確定會把另一支手機登出。不是你的話按取消，重新選。', { ok: '是我' })) {
+        r = must(await db.sb.rpc('claim_person', { p_session: P.sid, p_person: pid, p_key: db.phoneKey(), p_force: true }));
+      } else { P.claiming = false; forgetMe(); return; }
+    }
+    if (r === 'ok') { P.claimed = pid; P.force = false; }
   } catch { /* 下次重畫再試 */ }
   P.claiming = false;
 }
@@ -101,9 +129,9 @@ function renderHeader(me, mem) {
   $('me').innerHTML = me
     ? `<span class="dot" style="background:${me.color}"></span>${esc(me.name)}${mem ? `・${esc(mem.name)}` : ''}<button id="switchMe">換人</button>`
     : `<span>${esc(P.b.session.name)}</span>`;
-  $('switchMe')?.addEventListener('click', () => {
-    localStorage.removeItem(meKey()); localStorage.removeItem(memKey());
-    P.me = null; P.mem = null; P.claimed = ''; render();
+  $('switchMe')?.addEventListener('click', async () => {
+    if (!await confirmBox('要換成別人嗎？', `這支手機會離開「${esc(me?.name || '')}」，要重新選名字。`, { ok: '換人' })) return;
+    forgetMe();
   });
 }
 
@@ -116,15 +144,16 @@ function renderMemberName(team) {
   $('pMain').innerHTML = `<div class="center"><div class="stack">
     <div class="title"><span class="dot" style="background:${team.color};width:22px;height:22px"></span> ${esc(team.name)}</div>
     <div class="sub">你叫什麼名字？（隊友會看到）</div>
-    <input id="memIn" maxlength="12" placeholder="你的名字" value="${esc(last)}" enterkeyhint="go">
+    <input id="memIn" placeholder="你的名字（12 字內）" value="${esc(last)}" enterkeyhint="go">
     <button class="btn-primary big" id="memGo">好了</button>
     <button id="memBack">‹ 選錯隊了</button></div></div>`;
-  const go = async () => {
+  limitChars($('memIn'), 12);
+  const go = async (force = false) => {
     const name = $('memIn').value.trim();
     if (!name) return;
     $('memGo').disabled = true;
     try {
-      const id = must(await db.sb.rpc('member_join', { p_session: P.sid, p_team: team.id, p_name: name, p_key: db.phoneKey() }));
+      const id = must(await db.sb.rpc('member_join', { p_session: P.sid, p_team: team.id, p_name: name, p_key: db.phoneKey(), p_force: force }));
       localStorage.setItem('ps.myname', name);
       localStorage.setItem(memKey(), id);
       P.mem = id;
@@ -132,11 +161,15 @@ function renderMemberName(team) {
       $('pMain').innerHTML = '<div class="center"><div class="sub">加入中…</div></div>';
       setTimeout(() => { if (!(P.b.members || []).some((m) => m.id === id)) location.reload(); }, 4000);
     } catch (e) {
-      $('memGo').disabled = false;
+      if ($('memGo')) $('memGo').disabled = false;
+      if (/taken/.test(e.message)) {
+        if (await confirmBox(`${team.name}已經有人叫「${name}」，而且有手機在用`, '是你嗎？按確定會把另一支手機登出。不是你的話按取消，換個名字（例如加上姓氏）。', { ok: '是我' })) go(true);
+        return;
+      }
       alert(/full/.test(e.message) ? '人數滿了' : /closed/.test(e.message) ? '這一場已經結束了' : '加入失敗，再試一次');
     }
   };
-  $('memGo').onclick = go;
+  $('memGo').onclick = () => go();
   $('memIn').onkeydown = (e) => { if (e.key === 'Enter') go(); };
   $('memBack').onclick = () => { localStorage.removeItem(meKey()); P.me = null; render(); };
 }
@@ -150,26 +183,41 @@ function renderPick() {
   const canJoin = !team && b.session.status === 'live';
   $('pMain').innerHTML = `<div class="stack" style="margin:0 auto">
     <div class="title">${team ? '你是哪一隊？' : '你是誰？'}</div>
-    <div class="pick-list">${b.participants.map((p) => `<button data-pid="${p.id}"><span class="sw" style="background:${p.color}"></span>${esc(p.name)}</button>`).join('')}</div>
+    <div class="pick-list">${b.participants.map((p) => `<button data-pid="${p.id}" class="${!team && p.phone_at ? 'taken' : ''}"><span class="sw" style="background:${p.color}"></span>${esc(p.name)}${!team && p.phone_at ? '<small class="taken-tag">已有人用</small>' : ''}</button>`).join('')}</div>
     ${canJoin ? `<div class="sub">${b.participants.length ? '名單上沒有你？' : ''}</div>
-      <input id="nameIn" maxlength="12" placeholder="輸入你的名字" enterkeyhint="go">
+      <input id="nameIn" placeholder="輸入你的名字（12 字內）" enterkeyhint="go">
       <button class="btn-primary big" id="joinGo">加入</button>` : ''}
     ${team && !b.participants.length ? '<div class="sub">等主持人建立隊伍…</div>' : ''}
   </div>`;
-  $('pMain').querySelectorAll('[data-pid]').forEach((btn) => { btn.onclick = () => setMe(btn.dataset.pid); });
-  const go = async () => {
+  $('pMain').querySelectorAll('[data-pid]').forEach((btn) => {
+    btn.onclick = async () => {
+      const p = b.participants.find((x) => x.id === btn.dataset.pid);
+      if (!team && p?.phone_at) {
+        if (!await confirmBox(`「${p.name}」已經有手機在用`, '是你嗎？按確定會把另一支手機登出。', { ok: '是我' })) return;
+        P.force = true;
+      }
+      setMe(btn.dataset.pid);
+    };
+  });
+  limitChars($('nameIn'), 12);
+  const go = async (existing = false) => {
     const name = $('nameIn').value.trim();
     if (!name) return;
     $('joinGo').disabled = true;
     try {
-      const id = must(await db.sb.rpc('player_join', { p_session: P.sid, p_name: name }));
+      const id = must(await db.sb.rpc('player_join', { p_session: P.sid, p_name: name, p_existing: existing }));
+      P.joining = id; P.joinAt = Date.now(); P.force = existing; // 說了「是我」就直接拿回來，不再問一次
       setMe(id);
     } catch (e) {
-      $('joinGo').disabled = false;
+      if ($('joinGo')) $('joinGo').disabled = false;
+      if (/exists/.test(e.message)) {
+        if (await confirmBox(`名單上已經有「${name}」`, '是你嗎？是的話按確定；不是的話按取消，換一個名字（例如加上姓氏）。', { ok: '是我' })) go(true);
+        return;
+      }
       alert(/full/.test(e.message) ? '人數滿了' : /closed/.test(e.message) ? '這一場不能自己加入' : '加入失敗，再試一次');
     }
   };
-  if (canJoin) { $('joinGo').onclick = go; $('nameIn').onkeydown = (e) => { if (e.key === 'Enter') go(); }; }
+  if (canJoin) { $('joinGo').onclick = () => go(); $('nameIn').onkeydown = (e) => { if (e.key === 'Enter') go(); }; }
 }
 
 function setMe(id) {
@@ -262,8 +310,10 @@ async function answer(seg, idx, pid, c) {
   document.querySelectorAll('.ans').forEach((b) => { b.disabled = true; b.classList.toggle('chosen', Number(b.dataset.c) === c); });
   localStorage.setItem(choiceKey(seg, idx), c);
   try {
-    const r = must(await db.sb.rpc('submit_answer', { p_segment: seg, p_idx: idx, p_participant: pid, p_choice: c }));
+    const person = isTeam() ? P.mem : pid;
+    const r = must(await db.sb.rpc('submit_answer', { p_segment: seg, p_idx: idx, p_participant: pid, p_choice: c, p_person: person, p_key: db.phoneKey() }));
     if (r === 'already') { localStorage.removeItem(choiceKey(seg, idx)); }
+    else if (r === 'who') { localStorage.removeItem(choiceKey(seg, idx)); P.sending = false; P.claimed = ''; document.dispatchEvent(new Event('ps:lost-me')); return; }
     else if (r === 'late' || r === 'closed') { localStorage.removeItem(choiceKey(seg, idx)); alert('來不及了，已經停止作答'); }
     else if (r !== 'ok') { localStorage.removeItem(choiceKey(seg, idx)); alert('送不出去，再按一次'); }
   } catch {

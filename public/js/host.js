@@ -23,6 +23,7 @@ import { requireHost } from './gate.js';
 import { standings, resultText } from './score.js';
 import { GAMES, gameOf } from './games/index.js';
 import {
+  limitChars,
   $, esc, signed, fmtDate, fmtTime, inkOn, modal, confirmBox, toast, errText,
   download, qrSVG, publicBase, PALETTE, TEAM_NAMES,
 } from './ui.js';
@@ -43,7 +44,13 @@ const S = {
   pending: new Set(),
   overview: localStorage.getItem('ps.overview') === '1', // 計分頁看「總覽」（只影響這台，不動電視）
   cellPad: null, // 開著的格子鍵盤 { pid, n, draw }
+  viewSegId: null, // 主控台正在看的段落（只影響這台；大家正在玩的段落是 session.current_segment_id）
+  holding: false,  // 手指按著畫面時先不重畫，放開再畫
+  dirty: false,
 };
+const LS_VIEW = 'ps.viewSeg';
+const loadView = (sid) => { const [a, b] = (localStorage.getItem(LS_VIEW) || '').split(':'); return a === sid ? b : null; };
+const saveView = () => { if (S.sessionId && S.viewSegId) localStorage.setItem(LS_VIEW, `${S.sessionId}:${S.viewSegId}`); };
 
 // 給遊戲外掛用的工具箱（遊戲不直接碰主控台的內部）
 const ctx = {
@@ -96,11 +103,15 @@ function switchTab(t) {
 
 function renderChrome() {
   const s = S.bundle?.session;
-  $('sessName').textContent = s ? s.name : '還沒開場';
+  $('sessName').textContent = s ? s.name : '選一場';
   $('sessCode').textContent = s ? s.code : '';
   $('sessChip').classList.toggle('test-flag', !!s?.is_test);
-  $('testFlag').hidden = !S.testMode;
-  $('undoBtn').hidden = !s || S.tab !== 'score';
+  // 「測試」標示跟著打開的這一場走；測試模式開著卻打開正式場時，紅字提醒
+  const tf = $('testFlag');
+  tf.hidden = !s?.is_test && !(S.testMode && s);
+  tf.textContent = s?.is_test ? '測試' : '這是正式場，會用掉正式題';
+  tf.classList.toggle('warn', !!(s && !s.is_test && S.testMode));
+  $('undoBtn').hidden = !canUndo();
   $('screenBtn').hidden = !s;
 }
 
@@ -129,6 +140,7 @@ function openSession(id) {
     return;
   }
   localStorage.setItem(LS_SESSION, id);
+  S.viewSegId = loadView(id);
   S.watcher = db.watchSession(id, onBundle, setNet);
 }
 
@@ -142,6 +154,7 @@ function onBundle(b) {
   for (const e of S.pending) b.events.push(e);
   S.bundle = b;
   S.st = standings(b);
+  if (S.viewSegId && !b.segments.some((g) => g.id === S.viewSegId)) S.viewSegId = null;
   renderChrome();
   if (S.tab === 'score') renderScore();
   for (const g of GAMES) g.refresh?.(ctx);
@@ -155,12 +168,30 @@ function recompute() {
   S.cellPad?.draw();
 }
 
+/** 大家（手機、電視）正在玩的段落 */
+const liveSeg = () => S.bundle?.segments.find((g) => g.id === S.bundle.session.current_segment_id) || null;
+/** 主控台正在看的段落：自己點過的那段，沒點過就跟著大家 */
 const cur = () => {
   const b = S.bundle;
   if (!b) return null;
-  return b.segments.find((g) => g.id === b.session.current_segment_id) || b.segments[b.segments.length - 1] || null;
+  return b.segments.find((g) => g.id === S.viewSegId) || liveSeg() || b.segments[b.segments.length - 1] || null;
 };
 const isEnded = () => S.bundle?.session.status === 'ended';
+/** 遊戲段落還在作答中（寫答案、投票、出題中） */
+function gameBusy(sg) {
+  if (!sg || !S.bundle) return false;
+  const bd = S.bundle.bd?.[sg.id];
+  if (bd && ['write', 'vote'].includes(bd.phase)) return true;
+  const q = S.bundle.live?.[sg.id];
+  return !!(q && ['question', 'locked'].includes(q.phase));
+}
+/** 復原只管「正在看的手動段落」裡主持人手動加的分 */
+const undoable = () => {
+  const sg = cur();
+  if (!sg || sg.kind !== 'manual' || S.overview) return [];
+  return S.bundle.events.filter((e) => typeof e.id === 'number' && e.segment_id === sg.id && e.source === 'manual');
+};
+const canUndo = () => !!S.bundle && S.tab === 'score' && !isEnded() && !S.overview && cur()?.kind === 'manual';
 const segRounds = (sg) => S.st.segs.find((x) => x.seg.id === sg.id)?.maxRound || sg.rounds || 1;
 const roundLabel = (sg, n) => gameOf(sg.kind)?.roundLabel?.(n) || `第 ${n} 局`;
 const canEditRounds = (sg) => sg.kind === 'manual' || !gameOf(sg.kind)?.fixedRounds;
@@ -183,6 +214,11 @@ function noSession(el) {
 
 function bindScoreTab() {
   const el = $('tab-score');
+  // 手指按著的時候不要重畫（不然按鈕會被換掉、按不到），放開再補畫
+  el.addEventListener('pointerdown', () => { S.holding = true; });
+  const release = () => { if (!S.holding) return; S.holding = false; if (S.dirty) { S.dirty = false; setTimeout(renderScore, 0); } };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
   el.addEventListener('click', (e) => {
     const t = e.target.closest('[data-act]');
     if (!t) return;
@@ -192,6 +228,7 @@ function bindScoreTab() {
     else if (a === 'person') openPerson(t.dataset.pid);
     else if (a === 'add-person') openAddPerson();
     else if (a === 'seg') selectSegment(t.dataset.id);
+    else if (a === 'go-live') goLive(sg);
     else if (a === 'overview') setOverview(true);
     else if (a === 'add-seg') openAddSegment();
     else if (a === 'seg-menu') openSegMenu(sg);
@@ -209,9 +246,12 @@ function bindScoreTab() {
 
 function renderScore() {
   const el = $('tab-score');
-  if (!S.sessionId) return noSession(el);
-  if (!S.bundle) { el.innerHTML = '<div class="empty">讀取中…</div>'; return; }
+  if (S.holding) { S.dirty = true; return; }
+  renderChrome();
+  if (!S.sessionId) { S.lastScore = ''; return noSession(el); }
+  if (!S.bundle) { S.lastScore = ''; el.innerHTML = '<div class="empty">讀取中…</div>'; return; }
   const { participants, segments, session } = S.bundle;
+  const liveId = session.current_segment_id;
   const sg = cur();
   const ended = isEnded();
   const team = session.mode === 'team';
@@ -221,12 +261,13 @@ function renderScore() {
   const totals = `<div class="totals">${S.st.rows.map((r) => `
     <button class="tchip" style="--c:${r.p.color}" data-act="person" data-pid="${r.p.id}">
       <span class="rk num">${r.rank}</span><span class="nm">${esc(r.p.name)}</span><b class="num">${r.total}</b></button>`).join('')}
-    <button class="tchip add" data-act="add-person">＋ ${team ? '隊伍' : '加人'}</button></div>`;
+    ${ended ? '' : `<button class="tchip add" data-act="add-person">＋ ${team ? '隊伍' : '加人'}</button>`}</div>`;
 
   const chips = segments.map((g) => {
     const game = gameOf(g.kind);
-    return `<button class="seg-chip ${!S.overview && g.id === sg?.id ? 'on' : ''} ${g.status === 'done' ? 'done' : ''}" data-act="seg" data-id="${g.id}">
-      ${game ? game.icon + ' ' : ''}${esc(g.name)}${g.status === 'done' ? ' <span class="k">✓</span>' : ''}</button>`;
+    const isLive = g.id === liveId && (S.overview || g.id !== sg?.id);
+    return `<button class="seg-chip ${!S.overview && g.id === sg?.id ? 'on' : ''} ${g.status === 'done' ? 'done' : ''} ${isLive ? 'live' : ''}" data-act="seg" data-id="${g.id}">
+      ${isLive ? '<span class="k">📺</span> ' : ''}${game ? game.icon + ' ' : ''}${esc(g.name)}${g.status === 'done' ? ' <span class="k">✓</span>' : ''}</button>`;
   }).join('');
 
   let body = `<div class="empty" style="padding:30px">這一場還沒有段落<button class="btn-primary" data-act="add-seg">＋ 新增段落</button></div>`;
@@ -245,6 +286,7 @@ function renderScore() {
       ${rank ? `<span class="pill gold">名次換算 ${sg.rank_points.join('·')}</span>` : '<span class="pill dark">直接加總</span>'}
       ${sg.status === 'done' ? '<span class="pill good">已結算</span>' : ''}
       ${game ? `<span class="pill dark">${esc(game.name)}</span>` : ''}
+      ${sg.id === liveId ? '<span class="pill good">📺 大家正在看這段</span>' : ended ? '' : '<button class="btn-dark" data-act="go-live">📺 讓大家看這段</button>'}
     </div>`;
 
     const ths = Array.from({ length: N }, (_, i) => i + 1).map((n) => `
@@ -256,7 +298,7 @@ function renderScore() {
         const has = r.rounds.has(n);
         return `<td class="cell num ${n === curN ? 'cur' : ''} ${v < 0 ? 'neg' : ''}" ${ended ? '' : `data-act="cell" data-pid="${p.id}" data-n="${n}"`}>${has ? v : '<span class="z">·</span>'}</td>`;
       }).join('');
-      return `<tr><td class="pn" data-act="person" data-pid="${p.id}"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</td>
+      return `<tr><td class="pn" ${ended ? '' : `data-act="person" data-pid="${p.id}"`}><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</td>
         ${cells}
         ${editRounds ? '<td class="add-col"></td>' : ''}
         <td class="tot num">${r.raw}<small> 第${r.rank}</small></td>
@@ -271,10 +313,10 @@ function renderScore() {
           <th>本段</th>${rank ? '<th>換算</th>' : ''}</tr>
         ${rows}</table></div>
         ${editRounds ? '<p class="hint">點格子調分・點「第幾局」可以刪掉那一局</p>' : '<p class="hint">點格子可以修正分數</p>'}`
-        : `<div class="empty" style="padding:30px">還沒有${team ? '隊伍' : '玩家'}<button class="btn-primary" data-act="add-person">＋ ${team ? '加隊伍' : '加人'}</button></div>`}`;
+        : `<div class="empty" style="padding:30px">還沒有${team ? '隊伍' : '玩家'}${ended ? '' : `<button class="btn-primary" data-act="add-person">＋ ${team ? '加隊伍' : '加人'}</button>`}</div>`}`;
   }
 
-  el.innerHTML = `
+  const html = `
     ${ended ? `<div class="banner">🏁 這一場已經結束<span class="spacer"></span><button class="btn-primary" data-act="resume">繼續這一場</button></div>` : ''}
     ${participants.length ? totals : ''}
     <div class="seg-bar">${segments.length ? `<button class="seg-chip sum ${S.overview ? 'on' : ''}" data-act="overview">Σ 總覽</button>` : ''}${chips}${ended ? '' : '<button class="seg-chip add" data-act="add-seg">＋ 段落</button>'}</div>
@@ -284,6 +326,10 @@ function renderScore() {
       <button class="btn-dark" data-act="copy">📋 複製結果</button>
       ${ended ? '' : '<button class="btn-hot" data-act="end">🏁 結束這一場</button>'}
     </div>`;
+  // 內容沒變就不重設，按鈕才不會一直被換掉
+  if (html === S.lastScore && el.firstElementChild) return;
+  S.lastScore = html;
+  el.innerHTML = html;
 
   // 局很多的時候，讓目前那一局留在看得到的地方
   const wrap = el.querySelector('.matrix-wrap');
@@ -329,18 +375,20 @@ async function addPoints(pid, pts, roundNo, reason) {
 }
 
 async function undo() {
-  if (!S.bundle) return;
+  if (!S.bundle || !canUndo()) return;
   if (S.pending.size) { setTimeout(undo, 300); return; }
-  const evs = S.bundle.events.filter((e) => typeof e.id === 'number');
+  const evs = undoable();
   const last = evs[evs.length - 1];
-  if (!last) { toast('沒有可以復原的紀錄'); return; }
+  const sg = cur();
+  if (!last) { toast(`「${sg?.name ?? ''}」沒有可以復原的手動加減分`); return; }
   const p = S.bundle.participants.find((x) => x.id === last.participant_id);
   S.bundle.events = S.bundle.events.filter((e) => e !== last);
   recompute();
   try {
     must(await sb.from('score_events').delete().eq('id', last.id));
-    toast(`已復原：${p?.name ?? ''} ${signed(last.points)}`, {
+    toast(`已復原：${sg.name}・${roundLabel(sg, last.round_no || 1)}・${p?.name ?? ''} ${signed(last.points)}`, {
       action: '取消復原',
+      ms: 8000,
       onAction: async () => {
         const { id, created_at, ...rest } = last;
         try { must(await sb.from('score_events').insert(rest)); S.watcher?.refetch(0); } catch (e) { toast(errText(e), { err: true }); }
@@ -399,8 +447,9 @@ function openCell(pid, n) {
   });
   m.el.querySelector('[data-ok]').onclick = () => { const k = num(); if (k) addPoints(pid, k, n); m.close(); };
   m.el.querySelector('[data-clear]').onclick = async () => {
-    const evs = cellEvents().filter((e) => typeof e.id === 'number');
-    if (!evs.length) { m.close(); return; }
+    // 遊戲自動給的分不能直接清（重算時會被加回來），要修正請用加減
+    const evs = cellEvents().filter((e) => typeof e.id === 'number' && e.source === 'manual');
+    if (!evs.length) { m.close(); if (cellEvents().length) toast('這格是遊戲給的分，要修正請用加減'); return; }
     m.close();
     try {
       must(await sb.from('score_events').delete().in('id', evs.map((e) => e.id)));
@@ -465,8 +514,9 @@ function openRoundMenu(sg, n) {
 
 // ---------- 參賽者 ----------
 
-function colorPicker(sel) {
-  return `<div class="swatches">${PALETTE.map((c) => `<button class="swatch ${c === sel ? 'on' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}</div>`;
+function colorPicker(sel, exceptId) {
+  const used = new Set((S.bundle?.participants || []).filter((p) => p.id !== exceptId).map((p) => p.color));
+  return `<div class="swatches">${PALETTE.map((c) => `<button class="swatch ${c === sel ? 'on' : ''} ${used.has(c) ? 'used' : ''}" data-color="${c}" style="background:${c}" title="${used.has(c) ? '已經有人用這個顏色' : ''}"></button>`).join('')}</div>`;
 }
 function bindSwatches(root, onPick) {
   root.querySelectorAll('[data-color]').forEach((b) => {
@@ -481,22 +531,30 @@ function nextColor() {
   return PALETTE.find((c) => !used.has(c)) || PALETTE[S.bundle.participants.length % PALETTE.length];
 }
 
+/** 快速隊伍的顏色：預設色被別隊用了就換一個沒人用的 */
+function teamColor(name) {
+  const c = PALETTE[TEAM_NAMES.indexOf(name)];
+  return S.bundle.participants.some((p) => p.color === c) ? nextColor() : c;
+}
+
 function openAddPerson() {
+  if (isEnded()) return;
   const team = S.bundle.session.mode === 'team';
   let color = nextColor();
   const quick = () => {
     if (!team) return '';
     const used = new Set(S.bundle.participants.map((p) => p.name));
     const left = TEAM_NAMES.filter((n) => !used.has(n));
-    return left.length ? `<div class="row">${left.map((n) => `<button data-team="${n}" style="background:${PALETTE[TEAM_NAMES.indexOf(n)]};color:${inkOn(PALETTE[TEAM_NAMES.indexOf(n)])}">${n}</button>`).join('')}</div>` : '';
+    return left.length ? `<div class="row">${left.map((n) => `<button data-team="${n}" style="background:${teamColor(n)};color:${inkOn(teamColor(n))}">${n}</button>`).join('')}</div>` : '';
   };
   const m = modal(`
     <h3>${team ? '加隊伍' : '加人'}<button class="x" data-close>✕</button></h3>
     <div data-quick>${quick()}</div>
-    <div class="row"><input data-name maxlength="12" placeholder="${team ? '隊名' : '名字'}" enterkeyhint="done"></div>
+    <div class="row"><input data-name placeholder="${team ? '隊名' : '名字'}（12 字內）" enterkeyhint="done"></div>
     <div class="row" data-sw>${colorPicker(color)}</div>
     <div class="actions"><button data-close>完成</button><button class="btn-primary" data-ok>加入</button></div>`);
   const inp = m.el.querySelector('[data-name]');
+  limitChars(inp, 12);
   const sw = m.el.querySelector('[data-sw]');
   bindSwatches(sw, (c) => { color = c; });
   const add = async (name, col) => {
@@ -521,7 +579,7 @@ function openAddPerson() {
     } catch (e) { toast(errText(e), { err: true }); }
   };
   const bindQuick = () => m.el.querySelectorAll('[data-team]').forEach((b) => {
-    b.onclick = () => add(b.dataset.team, PALETTE[TEAM_NAMES.indexOf(b.dataset.team)]);
+    b.onclick = () => add(b.dataset.team, teamColor(b.dataset.team));
   });
   bindQuick();
   m.el.querySelector('[data-ok]').onclick = () => add(inp.value, color);
@@ -531,19 +589,22 @@ function openAddPerson() {
 function openPerson(pid) {
   const p = S.bundle.participants.find((x) => x.id === pid);
   if (!p) return;
+  if (isEnded()) { toast('這一場已經結束，要改請先按「繼續這一場」'); return; }
   let color = p.color;
   const m = modal(`
     <h3><span class="dot" style="background:${p.color}"></span>${esc(p.name)}<button class="x" data-close>✕</button></h3>
-    <div class="row"><input data-name maxlength="12" value="${esc(p.name)}"></div>
-    <div class="row" data-sw>${colorPicker(color)}</div>
+    <div class="row"><input data-name value="${esc(p.name)}"></div>
+    <div class="row" data-sw>${colorPicker(color, pid)}</div>
     <div class="actions">
       <button class="btn-danger" data-del>移除</button><span class="spacer" style="flex:1"></span>
       <button class="btn-primary" data-ok>儲存</button>
     </div>`);
   bindSwatches(m.el.querySelector('[data-sw]'), (c) => { color = c; });
+  limitChars(m.el.querySelector('[data-name]'), 12);
   m.el.querySelector('[data-ok]').onclick = async () => {
     const name = m.el.querySelector('[data-name]').value.trim();
     if (!name) return;
+    if (S.bundle.participants.some((x) => x.id !== pid && x.name === name)) { toast('名字重複了', { err: true }); return; }
     try { must(await sb.from('participants').update({ name, color }).eq('id', pid)); m.close(); S.watcher?.refetch(0); }
     catch (e) { toast(errText(e), { err: true }); }
   };
@@ -588,12 +649,27 @@ function overviewTable(team) {
     <p class="hint">黃底＝那段第一名・名次換算的段落：大字是換算後的分數，小字是那段實際拿幾分和名次・點一欄打開那段</p>`;
 }
 
-async function selectSegment(id) {
-  if (S.overview) { S.overview = false; localStorage.setItem('ps.overview', '0'); renderScore(); }
-  if (!S.bundle || S.bundle.session.current_segment_id === id) return;
-  S.bundle.session.current_segment_id = id;
+/** 點段落：只換主控台自己看的那段，手機和電視不動 */
+function selectSegment(id) {
+  if (S.overview) { S.overview = false; localStorage.setItem('ps.overview', '0'); }
+  if (!S.bundle) return;
+  S.viewSegId = id;
+  saveView();
   renderScore();
-  try { must(await sb.from('sessions').update({ current_segment_id: id }).eq('id', S.bundle.session.id)); }
+}
+
+/** 「📺 讓大家看這段」：手機和電視才換到這段 */
+async function goLive(sg) {
+  if (!sg || !S.bundle || isEnded()) return;
+  const now = liveSeg();
+  if (now && now.id !== sg.id && gameBusy(now)) {
+    if (!await confirmBox(`「${now.name}」還在進行中`, '切過去的話，大家手機上的作答畫面會換掉。確定要換？', { ok: '換過去' })) return;
+  }
+  S.bundle.session.current_segment_id = sg.id;
+  S.viewSegId = sg.id;
+  saveView();
+  renderScore();
+  try { must(await sb.from('sessions').update({ current_segment_id: sg.id }).eq('id', S.bundle.session.id)); S.watcher?.refetch(0); }
   catch (e) { toast(errText(e), { err: true }); }
 }
 
@@ -657,6 +733,8 @@ function openAddManual() {
         session_id: S.bundle.session.id, kind: 'manual', name, sort: ctx.nextSort(), rounds: 1, current_round: 1, ...readScoring(m.el),
       }).select().single());
       must(await sb.from('sessions').update({ current_segment_id: sg.id }).eq('id', S.bundle.session.id));
+      S.viewSegId = sg.id;
+      saveView();
       if (S.overview) setOverview(false);
       m.close();
       S.watcher?.refetch(0);
@@ -733,7 +811,7 @@ function openLog() {
   const { participants, segments } = S.bundle;
   const pName = new Map(participants.map((p) => [p.id, p]));
   const sMap = new Map(segments.map((g) => [g.id, g]));
-  const m = modal('<h3>加減分紀錄<button class="x" data-close>✕</button></h3><div class="log" data-log></div>', { wide: true });
+  const m = modal('<h3>加減分紀錄<button class="x" data-close>✕</button></h3><p class="note">遊戲自動給的分不能在這裡刪，要修正請點計分表的格子加減。</p><div class="log" data-log></div>', { wide: true });
   const draw = () => {
     const evs = S.bundle.events.filter((e) => typeof e.id === 'number').slice().reverse();
     m.el.querySelector('[data-log]').innerHTML = evs.length ? evs.slice(0, 300).map((e) => {
@@ -742,7 +820,7 @@ function openLog() {
       return `<div class="log-row"><span class="t num">${fmtTime(e.created_at)}</span>
         <span><span class="dot" style="background:${p?.color}"></span> ${esc(p?.name ?? '')} <span class="why">${esc(g?.name ?? '')}${e.round_no && g ? `・${roundLabel(g, e.round_no)}` : ''}${e.reason && !['手動', '主持人修正'].includes(e.reason) ? `・${esc(e.reason)}` : ''}</span></span>
         <span class="pts num ${e.points < 0 ? 'neg' : 'pos'}">${signed(e.points)}</span>
-        <button data-del="${e.id}">✕</button></div>`;
+        ${isEnded() ? '' : e.source === 'manual' ? `<button data-del="${e.id}">✕</button>` : '<span class="why" title="遊戲給的分，要修正請點格子加減">遊戲</span>'}</div>`;
     }).join('') : '<div class="empty" style="padding:20px">還沒有紀錄</div>';
   };
   draw();
@@ -750,7 +828,7 @@ function openLog() {
     const b = e.target.closest('[data-del]');
     if (!b) return;
     const ev = S.bundle.events.find((x) => x.id === Number(b.dataset.del));
-    if (!ev) return;
+    if (!ev || ev.source !== 'manual' || isEnded()) return;
     try {
       must(await sb.from('score_events').delete().eq('id', ev.id));
       S.bundle.events = S.bundle.events.filter((x) => x !== ev);
@@ -775,7 +853,9 @@ async function copyResult() {
 }
 
 async function endSession() {
-  if (await confirmBox('結束這一場？', '定格最後名次，螢幕會出頒獎台。之後還可以按「繼續這一場」。', { ok: '結束' })) setEnded(true);
+  const busy = S.bundle.segments.filter(gameBusy);
+  const warn = busy.length ? `<br><b>「${busy.map((g) => esc(g.name)).join('、')}」還在進行中，結束後玩家就不能作答。</b>` : '';
+  if (await confirmBox('結束這一場？', `定格最後名次，螢幕會出頒獎台。之後還可以按「繼續這一場」。${warn}`, { ok: '結束' })) setEnded(true);
 }
 
 async function setEnded(end) {
@@ -964,6 +1044,8 @@ function openMenu() {
     localStorage.setItem(LS_TEST, S.testMode ? '1' : '0');
     m.close();
     toast(S.testMode ? '測試模式開啟' : '測試模式關閉');
+    // 打開的場和模式不一樣（例如測試模式開著卻開著正式場），先關掉，回到「場」列表
+    if (S.bundle && !!S.bundle.session.is_test !== S.testMode) { openSession(null); switchTab('sessions'); return; }
     renderChrome();
     renderTab();
   };
@@ -985,6 +1067,8 @@ function openMenu() {
   };
   m.el.querySelector('[data-out]').onclick = async () => {
     if (!await confirmBox('這台裝置登出主控台？', '之後要再輸入通行碼才能當主控台。')) return;
+    // 先把資料庫裡這台裝置的登記刪掉，再清本機
+    try { must(await sb.rpc('host_logout')); } catch (e) { console.warn(e); }
     localStorage.removeItem('ps.hostToken');
     location.reload();
   };

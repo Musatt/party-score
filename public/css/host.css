@@ -316,3 +316,9 @@ table.matrix.overview td.pn .rk { display: inline-block; min-width: 1.4em; color
 .bd-secret { display: grid; gap: 10px; padding: 12px; border: 3px solid var(--ink); border-radius: 10px; background: #fff; line-height: 1.55; font-weight: 700; }
 .bd-secret b { display: block; font-size: 13px; color: var(--muted); }
 .bd-secret button { justify-self: start; }
+
+/* 2026-12-31：大家正在看的段落、已有人用的顏色、正式場提醒 */
+.seg-chip.live { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.swatch.used { opacity: .45; position: relative; }
+.swatch.used::after { content: '●'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; color: #fff; text-shadow: 0 0 2px #000; }
+#testFlag.warn { background: var(--bad); color: #fff; }
