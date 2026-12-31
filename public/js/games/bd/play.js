@@ -28,8 +28,13 @@ export function render(root, c) {
   Q.root = root;
   Q.c = c;
   const { lv, seg } = c;
-  const stamp = `${seg.id}:${lv.idx}:${lv.phase}:${lv.updated_at}`;
-  if (Q.meFor !== stamp) { Q.meFor = stamp; loadMe(); }
+  // 換人或剛認領好（手機鑰匙生效）時也要重新問「我」的資料，不然會顯示上一個人的
+  const stamp = `${seg.id}:${lv.idx}:${lv.phase}:${lv.updated_at}:${c.person}:${c.ready ? 1 : 0}`;
+  if (Q.meFor !== stamp) {
+    if (Q.mePerson !== c.person) { Q.me = null; Q.mePerson = c.person; Q.key = ''; }
+    Q.meFor = stamp;
+    if (c.ready !== false) loadMe();
+  }
   if (['write', 'vote'].includes(lv.phase) && Q.peekFor !== `${seg.id}:${lv.idx}`) loadPeek();
   draw();
 }

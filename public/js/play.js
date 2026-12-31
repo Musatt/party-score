@@ -43,6 +43,7 @@ async function boot() {
 /** 這支手機的身分被另一支手機選走了（寫答案、投票、作答時資料庫回「認不出你」） */
 function forgetMe() {
   localStorage.removeItem(meKey()); localStorage.removeItem(memKey());
+  if (P.me) P.lastMe = P.me; // 這支手機剛剛用的名字，名單上不算「別人在用」
   P.me = null; P.mem = null; P.claimed = ''; P.force = false;
   if (P.b) render();
 }
@@ -102,7 +103,7 @@ function render() {
   if (cs?.kind === 'quiz' && lv && ['question', 'locked', 'revealed'].includes(lv.phase)) { bdPlay.leave(); renderQuestion(me, cs, lv); }
   else if (cs?.kind === 'bd' && bl && bl.phase !== 'finished' && b.session.status === 'live') {
     P.key = ''; clearInterval(P.timer);
-    bdPlay.render($('pMain'), { b, seg: cs, lv: bl, team: me, person: isTeam() ? mem.id : me.id });
+    bdPlay.render($('pMain'), { b, seg: cs, lv: bl, team: me, person: isTeam() ? mem.id : me.id, ready: P.claimed === (isTeam() ? mem.id : me.id) });
   }
   else { bdPlay.leave(); P.key = ''; clearInterval(P.timer); renderHome(me); }
 }
@@ -120,7 +121,7 @@ async function claim(pid) {
         r = must(await db.sb.rpc('claim_person', { p_session: P.sid, p_person: pid, p_key: db.phoneKey(), p_force: true }));
       } else { P.claiming = false; forgetMe(); return; }
     }
-    if (r === 'ok') { P.claimed = pid; P.force = false; }
+    if (r === 'ok') { P.claimed = pid; P.force = false; P.claiming = false; if (P.b) render(); return; }
   } catch { /* 下次重畫再試 */ }
   P.claiming = false;
 }
@@ -182,7 +183,7 @@ function renderPick() {
   const team = b.session.mode === 'team';
   const canJoin = !team && b.session.status === 'live';
   // 名單沒變就不要重畫（不然正在打的名字會被清掉）；名單變了也把打到一半的字留著
-  const key = JSON.stringify([team, canJoin, b.participants.map((p) => [p.id, p.name, p.color, !!p.phone_at])]);
+  const key = JSON.stringify([team, canJoin, P.lastMe, b.participants.map((p) => [p.id, p.name, p.color, !!p.phone_at])]);
   const typing = $('nameIn');
   if (P.pickKey === key && $('pMain').querySelector('.pick-list')) return;
   P.pickKey = key;
@@ -190,7 +191,7 @@ function renderPick() {
   const keepFocus = typing && document.activeElement === typing;
   $('pMain').innerHTML = `<div class="stack" style="margin:0 auto">
     <div class="title">${team ? '你是哪一隊？' : '你是誰？'}</div>
-    <div class="pick-list">${b.participants.map((p) => `<button data-pid="${p.id}" class="${!team && p.phone_at ? 'taken' : ''}"><span class="sw" style="background:${p.color}"></span>${esc(p.name)}${!team && p.phone_at ? '<small class="taken-tag">已有人用</small>' : ''}</button>`).join('')}</div>
+    <div class="pick-list">${b.participants.map((p) => { const tk = !team && p.phone_at && p.id !== P.lastMe; return `<button data-pid="${p.id}" class="${tk ? 'taken' : ''}"><span class="sw" style="background:${p.color}"></span>${esc(p.name)}${tk ? '<small class="taken-tag">已有人用</small>' : ''}</button>`; }).join('')}</div>
     ${canJoin ? `<div class="sub">${b.participants.length ? '名單上沒有你？' : ''}</div>
       <input id="nameIn" placeholder="輸入你的名字（12 字內）" enterkeyhint="go">
       <button class="btn-primary big" id="joinGo">加入</button>` : ''}
@@ -199,7 +200,7 @@ function renderPick() {
   $('pMain').querySelectorAll('[data-pid]').forEach((btn) => {
     btn.onclick = async () => {
       const p = b.participants.find((x) => x.id === btn.dataset.pid);
-      if (!team && p?.phone_at) {
+      if (!team && p?.phone_at && p.id !== P.lastMe) {
         if (!await confirmBox(`「${p.name}」已經有手機在用`, '是你嗎？按確定會把另一支手機登出。', { ok: '是我' })) return;
         P.force = true;
       }
