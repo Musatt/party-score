@@ -317,7 +317,7 @@ function renderScore() {
           ${editRounds ? '<th class="add-col"><button data-act="add-round" title="多一局">＋局</button></th>' : ''}
           <th>本段</th>${rank ? '<th>換算</th>' : ''}</tr>
         ${rows}</table></div>
-        ${editRounds ? '<p class="hint">點格子調分・點「第幾局」可以刪掉那一局</p>' : '<p class="hint">點格子可以修正分數</p>'}`
+        ${ended ? '<p class="hint">這一場已經結束，要改分數請先按上面的「繼續這一場」</p>' : editRounds ? '<p class="hint">點格子調分・點「第幾局」可以刪掉那一局</p>' : '<p class="hint">點格子可以修正分數</p>'}`
         : `<div class="empty" style="padding:30px">還沒有${team ? '隊伍' : '玩家'}${ended ? '' : `<button class="btn-primary" data-act="add-person">＋ ${team ? '加隊伍' : '加人'}</button>`}</div>`}`;
   }
 
@@ -533,6 +533,13 @@ function bindSwatches(root, onPick) {
 }
 function nextColor() {
   const used = new Set(S.bundle.participants.map((p) => p.color));
+  // 隊伍賽：自訂隊名先避開還沒加的「紅隊、藍隊…」的顏色，免得之後紅隊變成藍色
+  if (S.bundle.session.mode === 'team') {
+    const names = new Set(S.bundle.participants.map((p) => p.name));
+    const kept = new Set(TEAM_NAMES.filter((n) => !names.has(n)).map((n) => PALETTE[TEAM_NAMES.indexOf(n)]));
+    const c = PALETTE.find((x) => !used.has(x) && !kept.has(x));
+    if (c) return c;
+  }
   return PALETTE.find((c) => !used.has(c)) || PALETTE[S.bundle.participants.length % PALETTE.length];
 }
 
@@ -749,6 +756,8 @@ function openAddManual() {
 
 function openSegMenu(sg) {
   if (!sg) return;
+  // 結束後連計分方式、結算都不能動（會改到定格的名次）
+  if (isEnded()) { toast('這一場已經結束，要改請先按「繼續這一場」'); return; }
   const game = gameOf(sg.kind);
   const n = S.bundle.events.filter((e) => e.segment_id === sg.id).length;
   const m = modal(`
