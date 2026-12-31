@@ -181,6 +181,13 @@ function renderPick() {
   const b = P.b;
   const team = b.session.mode === 'team';
   const canJoin = !team && b.session.status === 'live';
+  // 名單沒變就不要重畫（不然正在打的名字會被清掉）；名單變了也把打到一半的字留著
+  const key = JSON.stringify([team, canJoin, b.participants.map((p) => [p.id, p.name, p.color, !!p.phone_at])]);
+  const typing = $('nameIn');
+  if (P.pickKey === key && $('pMain').querySelector('.pick-list')) return;
+  P.pickKey = key;
+  const keepVal = typing?.value || '';
+  const keepFocus = typing && document.activeElement === typing;
   $('pMain').innerHTML = `<div class="stack" style="margin:0 auto">
     <div class="title">${team ? '你是哪一隊？' : '你是誰？'}</div>
     <div class="pick-list">${b.participants.map((p) => `<button data-pid="${p.id}" class="${!team && p.phone_at ? 'taken' : ''}"><span class="sw" style="background:${p.color}"></span>${esc(p.name)}${!team && p.phone_at ? '<small class="taken-tag">已有人用</small>' : ''}</button>`).join('')}</div>
@@ -199,7 +206,11 @@ function renderPick() {
       setMe(btn.dataset.pid);
     };
   });
-  limitChars($('nameIn'), 12);
+  if ($('nameIn')) {
+    limitChars($('nameIn'), 12);
+    if (keepVal) $('nameIn').value = keepVal;
+    if (keepFocus) $('nameIn').focus();
+  }
   const go = async (existing = false) => {
     const name = $('nameIn').value.trim();
     if (!name) return;
